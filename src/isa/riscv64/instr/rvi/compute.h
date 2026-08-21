@@ -90,19 +90,29 @@ def_EHelper(andi) {
 }
 
 def_EHelper(auipc) {
-#ifdef CONFIG_RV_ZICFILP
+#ifdef CONFIG_RV_CFI_DEBUG
+  if ((s->isa.instr.val & MASK_LPAD) == MATCH_LPAD &&
+      (cpu.elp || riscv64_zicfilp_enabled(cpu.mode, MUXDEF(CONFIG_RVH, cpu.v, false)))) {
+    CFI_LOG(s, "exec", "op=lpad label=0x%x x7_label=0x%x elp=%u",
+        (uint32_t)s->isa.instr.val >> 12, (uint32_t)reg_l(7) >> 12, (unsigned)cpu.elp);
+  }
+#endif
+#ifdef CONFIG_RV_CFI
   if (unlikely(cpu.elp == 1)) {
     uint32_t rd = (s->isa.instr.val >> 7) & 0x1f;
     if (rd != 0) {
+      CFI_LOG(s, "fail", "expected LPAD with rd=x0, got rd=x%u", rd);
       riscv64_raise_software_check(LANDING_PAD_FAULT);
     }
     if ((s->pc & 0x3) != 0) {
+      CFI_LOG(s, "fail", "LPAD target is not 4-byte aligned");
       riscv64_raise_software_check(LANDING_PAD_FAULT);
     }
     uint32_t lpl = (s->isa.instr.val >> 12) & 0xFFFFF;
     uint32_t x7_lpl = (reg_l(7) >> 12) & 0xFFFFF;
 
     if (lpl != x7_lpl && lpl != 0) {
+      CFI_LOG(s, "fail", "LPAD label mismatch label=0x%x x7_label=0x%x", lpl, x7_lpl);
       riscv64_raise_software_check(LANDING_PAD_FAULT);
     }
     cpu.elp = 0;
