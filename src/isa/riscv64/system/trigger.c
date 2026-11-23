@@ -346,7 +346,7 @@ trig_action_t check_triggers_trap(TriggerModule* TM, word_t cause) {
 // Queue a matched action after trap entry for delivery at the handler boundary.
 // Recheck reentrancy because the original trap may have cleared the handler's xIE.
 void trigger_schedule_trap(TriggerModule* TM, trig_action_t action) {
-  TM->trap_action = trigger_reentrancy_check() ? action : TRIG_ACTION_NONE;
+  TM->trap_action = action != TRIG_ACTION_NONE && trigger_reentrancy_check() ? action : TRIG_ACTION_NONE;
 }
 
 // Deliver a queued breakpoint before the handler's first instruction and
@@ -401,6 +401,7 @@ void trigger_icount_retire_slow(TriggerModule* TM) {
 // normally completes the in-flight instruction, while an interrupt gets its
 // own match snapshot. Leave pending for a matching instruction boundary.
 void trigger_icount_trap(TriggerModule* TM) {
+  if (!TM->icount_inflight && !trigger_icount_active(TM)) return;
   if (!TM->icount_inflight) {
     TM->icount_inflight = true;
     TM->icount_matched = icount_match(&TM->triggers[0]);
