@@ -265,6 +265,7 @@ _Noreturn void longjmp_exception(int ex_cause) {
 #if defined(CONFIG_PERF_OPT) || defined(CONFIG_PERF_OPT_SHARE)
 static bool manual_cpt_quit = false;
 #define FILL_EXEC_TABLE(name) [concat(EXEC_ID_, name)] = &&concat(exec_, name),
+#define FILL_ICOUNT_EXEC_TABLE(name) [concat(EXEC_ID_, name)] = &&concat(icount_exec_, name),
 
 // this rtl_j() is only used in PERF_OPT
 #define rtl_j(s, target)                                                       \
@@ -339,6 +340,7 @@ Decode *tcache_jr_fetch(Decode *s, vaddr_t jpc);
 Decode *tcache_decode(Decode *s);
 void tcache_handle_exception(vaddr_t jpc);
 Decode *tcache_handle_flush(vaddr_t snpc);
+Decode *tcache_init(const void *decode_entry, vaddr_t reset_vector);
 
 static inline Decode *jr_fetch(Decode *s, vaddr_t target) {
   if (likely(s->tnext->pc == target))
@@ -359,6 +361,8 @@ static inline void debug_difftest(Decode *_this, Decode *next) {
 
 #ifndef CONFIG_PERF_OPT_SHARE
 uint64_t per_bb_profile(Decode *prev_s, Decode *s) {
+  // Publish the completed control instruction before checkpoint/profile hooks.
+  IFDEF(CONFIG_TDATA1_ICOUNT, trigger_icount_retire(cpu.TM));
 
 
   // checkpoint_icount_base is set from nemu_trap.
@@ -428,6 +432,16 @@ uint64_t per_bb_profile(Decode *prev_s, Decode *s) {
 }
 #endif // CONFIG_PERF_OPT_SHARE
 
+#ifdef CONFIG_RV_ZICFILP
+// Use the decoded bytes so a 16-bit instruction at a page boundary does not
+// access the next page when checking for a landing pad.
+static inline void check_decoded_landing_pad(const Decode *s) {
+  if ((s->isa.instr.val & 0xfff) != 0x17) {
+    riscv64_raise_software_check(LANDING_PAD_FAULT);
+  }
+}
+#endif
+
 static void execute(int n) {
   Logtb("execute() Will execute %i instrs\n", n);
   n_remain = n;
@@ -436,20 +450,39 @@ static void execute(int n) {
   // NEMU could longjmp out of execute(), so return value makes no sense.
   IFDEF(CONFIG_INSTR_CNT_BY_BB, instr_count_bb_unsettled = 0);
 
-  static const void *local_exec_table[TOTAL_INSTR] = {
+  // Select dispatch once per batch. The table supplies handlers for decoded
+  // instructions, while decode_entry handles entries that still need decoding.
+  static const void *normal_exec_table[TOTAL_INSTR] = {
       MAP(INSTR_LIST, FILL_EXEC_TABLE)
   };
-  static int init_flag = 0;
-  Decode *s = prev_s;
-
-  if (likely(init_flag == 0)) {
-    g_exec_table = local_exec_table;
-    extern Decode *tcache_init(const void *exec_nemu_decode, vaddr_t reset_vector);
-    s = tcache_init(&&exec_nemu_decode, cpu.pc);
-#if defined(CONFIG_MODE_SYSTEM) && (defined(CONFIG_PERF_OPT) || defined(CONFIG_PERF_OPT_SHARE))
-    hosttlb_init();
+  const void **exec_table = normal_exec_table;
+  const void *decode_entry = &&exec_nemu_decode;
+#ifdef CONFIG_TDATA1_ICOUNT
+  static const void *icount_exec_table[TOTAL_INSTR] = {
+      MAP(INSTR_LIST, FILL_ICOUNT_EXEC_TABLE)
+  };
+  // A cache-full retry can enter a new batch with its snapshot already taken.
+  bool icount_started = cpu.TM->icount_inflight;
+  // Use counting entries for an in-flight snapshot or an armed icount slot
+  // (nonzero count or pending breakpoint). Pair the table with its decode entry.
+  const bool use_icount_dispatch = icount_started || trigger_icount_active(cpu.TM);
+  if (use_icount_dispatch) {
+    exec_table = icount_exec_table;
+    decode_entry = &&icount_exec_nemu_decode;
+  }
+#elif defined(CONFIG_RV_ZICFILP)
+  // Select the normal path for the landing-pad check below.
+  const bool use_icount_dispatch = false;
 #endif
-    init_flag = 1;
+
+  Decode *s = prev_s;
+  // On first use or a table switch, discard cached handler addresses and
+  // restart at cpu.pc with the selected decode entry.
+  if (unlikely(g_exec_table != exec_table)) {
+    s = tcache_init(decode_entry, cpu.pc);
+    // A null table marks the first batch, when the host TLB is initialized.
+    IFDEF(CONFIG_MODE_SYSTEM, if (g_exec_table == NULL) hosttlb_init());
+    g_exec_table = exec_table;
   }
 #ifdef CONFIG_PERF_OPT_SHARE
   else if (unlikely(s->pc != cpu.pc || (g_sys_state_flag & SYS_STATE_FLUSH_TCACHE))) {
@@ -469,14 +502,6 @@ static void execute(int n) {
 
   // main loop
   while (true) {
-#ifdef CONFIG_TDATA1_ICOUNT
-    // Undecoded entries get their precise BB index in tcache_decode(). Their
-    // pre-fetch check runs in isa_fetch_decode(), before any fetch can fault.
-    if (s->EHelper != &&exec_nemu_decode && trigger_icount_active(cpu.TM)) {
-      save_globals(s);
-      trigger_icount_check(cpu.TM);
-    }
-#endif
 #ifdef CONFIG_PERF_OPT_SHARE
     cpu.amo = false;
     cpu.pbmt = 0;
@@ -488,15 +513,9 @@ static void execute(int n) {
 #endif
     __attribute__((unused)) rtlreg_t ls0, ls1, ls2;
 #ifdef CONFIG_RV_ZICFILP
-    // Let an undecoded tcache entry go through isa_fetch_decode() first so
-    // instruction-fetch faults retain priority over the software check.
-    if (unlikely(cpu.elp == 1) && s->EHelper != &&exec_nemu_decode) {
-      // isa_fetch_decode() has already fetched exactly the bytes belonging to
-      // this instruction. Re-fetching four bytes here would incorrectly touch
-      // the next page when the target is a 16-bit instruction at a page end.
-      if ((s->isa.instr.val & 0x00000FFF) != 0x00000017) {
-        riscv64_raise_software_check(LANDING_PAD_FAULT);
-      }
+    // Fetch must succeed first. The counting entries also check icount first.
+    if (unlikely(cpu.elp == 1) && !use_icount_dispatch && s->EHelper != &&exec_nemu_decode) {
+      check_decoded_landing_pad(s);
     }
 #endif
 
@@ -550,7 +569,10 @@ static void execute(int n) {
     }
 
     def_finish();
-    IFDEF(CONFIG_TDATA1_ICOUNT, trigger_icount_retire(cpu.TM));
+#if defined(CONFIG_TDATA1_ICOUNT) && (defined(CONFIG_SHARE) || defined(CONFIG_DIFFTEST))
+    // The caller and difftest observe the retired count at this boundary.
+    trigger_icount_retire(cpu.TM);
+#endif
     // Here is per inst action.
     // Most of executed instruction (except some priv instructions) will goto here.
     // Don't put Log here to improve performance
@@ -565,6 +587,42 @@ static void execute(int n) {
     debug_difftest(this_s, s);
 #if defined(CONFIG_PERF_OPT_SHARE) && defined(CONFIG_INSTR_CNT_BY_INSTR)
     if (unlikely(n_remain <= 0)) return;
+#endif
+#ifdef CONFIG_TDATA1_ICOUNT
+    // Return to the dispatch loop at the end of the shared instruction path.
+    continue;
+
+    // Generate one target for each instruction in the counting dispatch table.
+    // Each target saves the normal helper's address and jumps to icount_begin.
+    // Keep these labels after the ordinary path to preserve its code layout.
+    const void *icount_helper;
+#define ICOUNT_ENTRY(name) \
+  concat(icount_exec_, name): IFNDEF(CONFIG_CC_CLANG, __attribute__((cold))); \
+  icount_helper = &&concat(exec_, name); \
+  goto icount_begin;
+    MAP(INSTR_LIST, ICOUNT_ENTRY)
+#undef ICOUNT_ENTRY
+
+  icount_exec_nemu_decode:
+    // Settle the previous instruction before decode can start a new event.
+    if (!icount_started) trigger_icount_retire(cpu.TM);
+    s = tcache_decode(s);
+    // Fresh decode checks icount before fetching. Carry any snapshot it took
+    // into the decoded instruction's counting entry.
+    icount_started = cpu.TM->icount_inflight;
+    continue;
+
+  icount_begin:
+    // Preserve the current snapshot if decode or a cache-full retry already
+    // started it. Otherwise settle the previous instruction here.
+    if (!icount_started) trigger_icount_retire(cpu.TM);
+    icount_started = false;
+    // Publish the current PC and decode context for either exception path.
+    save_globals(s);
+    // Deliver a pending icount breakpoint before checking the landing pad.
+    trigger_icount_check(cpu.TM);
+    IFDEF(CONFIG_RV_ZICFILP, if (unlikely(cpu.elp == 1)) check_decoded_landing_pad(s));
+    goto *icount_helper;
 #endif
   }
 
@@ -1042,7 +1100,9 @@ void cpu_exec(uint64_t n) {
     }
 
 #ifdef CONFIG_RV_SDTRIG
-    trigger_take_trap_action(cpu.TM);
+    if (unlikely(cpu.TM->trap_action != TRIG_ACTION_NONE)) {
+      trigger_take_trap_action(cpu.TM);
+    }
 #endif
     n_batch = MIN_OF(n_remain_total, batch_limit);
     execute(n_batch);
