@@ -71,13 +71,9 @@ void clear_trapinfo(){
 static word_t get_trap_pc(word_t xtvec, word_t xcause) {
   word_t base = (xtvec >> 2) << 2;
   word_t mode = (xtvec & 0x1); // bit 1 is reserved, dont care here.
-  bool is_intr = (xcause >> (sizeof(word_t)*8 - 1)) == 1;
-#ifdef CONFIG_RVH
-  word_t cause_no = xcause & 0xff;
-#else
-  word_t cause_no = xcause & 0xf;
-#endif
-  return (is_intr && mode==1) ? (base + (cause_no << 2)) : base;
+  bool is_intr = (xcause & INTR_BIT) != 0;
+  word_t cause_no = xcause & (~INTR_BIT);
+  return (is_intr && mode == 1) ? (base + (cause_no << 2)) : base;
 }
 
 word_t raise_intr(word_t NO, vaddr_t epc) {
@@ -158,8 +154,6 @@ word_t raise_intr(word_t NO, vaddr_t epc) {
 #ifdef CONFIG_RV_IMSIC
   bool virtualInterruptIsHvictlInject = (NO & INTR_BIT) && cpu.virtualInterruptIsHvictlInject;
   cpu.virtualInterruptIsHvictlInject = 0;
-#else
-  bool virtualInterruptIsHvictlInject = false;
 #endif
   extern bool hld_st;
   int hld_st_temp = hld_st;
@@ -171,15 +165,19 @@ word_t raise_intr(word_t NO, vaddr_t epc) {
   if (NO & INTR_BIT) {
     delegS  = cpu.interrupt_delegate.interrupt_to_hs;
     delegVS = cpu.interrupt_delegate.interrupt_to_vs;
+    if (virtualInterruptIsHvictlInject && !isNMI) {
+      delegVS = true;
+      delegS  = false;
+    }
     delegM = !delegS && !delegVS && !isNMI;
   }
 #endif
   bool vs_EX_DT = MUXDEF(CONFIG_RV_SSDBLTRP,
     delegVS && vsstatus->sdt && menvcfg->dte && henvcfg->dte, false);
   m_EX_DT = MUXDEF(CONFIG_RV_SMDBLTRP, delegM && mstatus->mdt, false);
-  if ((delegVS && !vs_EX_DT) || (virtualInterruptIsHvictlInject && !isNMI)){
+  if (delegVS && !vs_EX_DT) {
 #ifdef CONFIG_RV_IMSIC
-    int vs_guest_no = NO & 0xff;
+    word_t vs_guest_no = NO & (~INTR_BIT);
     bool vs_host_no = (vs_guest_no == IRQ_VSSIP) || (vs_guest_no == IRQ_VSTIP) || (vs_guest_no == IRQ_VSEIP);
     if (virtualInterruptIsHvictlInject) {
       vscause->val = NO | INTR_BIT;
