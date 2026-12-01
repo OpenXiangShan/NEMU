@@ -66,7 +66,11 @@ static word_t get_trap_pc(word_t xtvec, word_t xcause) {
   word_t mode = (xtvec & 0x1); // bit 1 is reserved, dont care here.
   bool is_intr = (xcause >> (sizeof(word_t)*8 - 1)) == 1;
 #ifdef CONFIG_RVH
+#ifdef CONFIG_RV_IMSIC
+  word_t cause_no = xcause & 0xfff;
+#else
   word_t cause_no = xcause & 0xff;
+#endif
 #else
   word_t cause_no = xcause & 0xf;
 #endif
