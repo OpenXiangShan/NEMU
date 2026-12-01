@@ -186,7 +186,7 @@ bool no_stopi() {
   return stopi->iid == 0;
 }
 bool no_vstopi() {
-  return vstopi->iid == 0;
+  return vstopi->val == 0;
 }
 
 #endif
