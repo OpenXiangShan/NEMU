@@ -139,9 +139,23 @@ int isa_fetch_decode(Decode *s) {
   }
 #endif // CONFIG_TDATA1_MCONTROL6
 
+  // TODO: set satp here
+  // when u mode and satp legal, set satp
+  static bool satpSetted = false;
+  if (!satpSetted &&
+     ((cpu.mode == MODE_U) || (cpu.mode == MODE_S)) &&
+     (satp->mode == 8) /*SATP_MODE_SV39*/) {
+    extern void trace_write_setSatp(uint64_t satp);
+    trace_write_setSatp(satp->val);
+    // satpSetted = true;
+  }
+
   s->isa.instr.val = instr_fetch(&s->snpc, 2);
   if (s->isa.instr.r.opcode1_0 != 0x3) {
     // this is an RVC instruction
+    extern void trace_write_inst(uint32_t inst);
+    trace_write_inst(s->isa.instr.val);
+
     idx = table_rvc(s);
   }
   #ifdef CONFIG_CUSTOM_TENSOR
@@ -161,6 +175,10 @@ int isa_fetch_decode(Decode *s) {
     // Refer to `mtval` in the privileged manual for more details.
     uint32_t hi = instr_fetch(&s->snpc, 2);
     s->isa.instr.val |= (hi << 16);
+
+    extern void trace_write_inst(uint32_t inst);
+    trace_write_inst(s->isa.instr.val);
+
     idx = table_main(s);
   }
 

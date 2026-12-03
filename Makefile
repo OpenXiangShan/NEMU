@@ -72,6 +72,7 @@ SRCS-$(CONFIG_HAS_FLASH) += src/device/flash.c
 DIRS-y += src/profiling
 DIRS-y += src/checkpoint
 DIRS-$(CONFIG_SHARE_CTRL) += src/ctrl
+SRCS-$(CONFIG_SHARE) += src/trace/trace_stub.c
 
 SRCS-y += $(shell find $(DIRS-y) -name "*.c")
 
@@ -80,6 +81,9 @@ SRCS = $(SRCS-y)
 XDIRS-y += src/checkpoint src/base src/iostream3 src/profiling
 XDIRS-$(CONFIG_RV_AME) += src/isa/riscv64/ame
 XDIRS-$(CONFIG_SHARE_REF) += src/cpu/difftest/ame
+ifndef CONFIG_SHARE
+XDIRS-y += src/trace
+endif
 XSRCS-y += $(shell find $(XDIRS-y) -name "*.cpp")
 
 XSRCS-y += src/memory/store_queue_wrapper.cpp
@@ -114,6 +118,7 @@ CFLAGS  += -march=native -mtune=native
 CFLAGS	+= -ftree-vectorize # vector unit stride fast path
 endif
 LDFLAGS += -lz
+LDFLAGS += -lzstd
 endif
 
 ifndef CONFIG_SHARE

@@ -870,6 +870,10 @@ static void execute(int n) {
       cache_s = &s;
     } else {
       s = *cache_s;
+      extern void trace_write_base(uint64_t pc);
+      extern void trace_write_inst(uint32_t inst);
+      trace_write_base(s.pc);
+      trace_write_inst(s.isa.instr.val);
     }
 
     cpu.debug.current_pc = s.pc;
@@ -887,6 +891,9 @@ static void execute(int n) {
 #endif
 
     s.EHelper(&s);
+    extern void trace_inst_over();
+    trace_inst_over();
+
     IFDEF(CONFIG_TDATA1_ICOUNT, trigger_icount_retire(cpu.TM));
 
     IFDEF(CONFIG_INSTR_CNT_BY_CATEGORY, instr_stat_count(s.instr_stat_category));
@@ -934,6 +941,10 @@ void fetch_decode(Decode *s, vaddr_t pc) {
   s->pc = pc;
   s->snpc = pc;
   IFDEF(CONFIG_DEBUG, log_bytebuf[0] = '\0');
+
+  extern void trace_write_base(uint64_t pc);
+  trace_write_base(s->pc);
+
   int idx = isa_fetch_decode(s);
   IFDEF(CONFIG_INSTR_CNT_BY_CATEGORY,
         s->instr_stat_category = instr_stat_category(idx));
@@ -953,6 +964,7 @@ void fetch_decode(Decode *s, vaddr_t pc) {
     log_asmbuf
   ));
   s->EHelper = g_exec_table[idx];
+
 }
 
 #if defined(CONFIG_PERF_OPT) || defined(CONFIG_PERF_OPT_SHARE)
@@ -1042,6 +1054,9 @@ void cpu_exec(uint64_t n) {
       #endif // LIGHTQS
     #endif // CONFIG_SHARE
 
+    extern void trace_inst_over();
+    extern void trace_write_exception(uint8_t NO, uint64_t target);
+    extern void trace_write_interrupt(uint8_t NO, uint64_t target);
     if (cause == NEMU_EXEC_EXCEPTION) {
       Loge("Handle NEMU_EXEC_EXCEPTION");
       cause = 0;
@@ -1071,6 +1086,9 @@ void cpu_exec(uint64_t n) {
         tcache_handle_flush();
       #endif
 
+      trace_write_exception(g_ex_cause, cpu.pc);
+      trace_inst_over();
+
       // End main loop as difftest ref.
       IFDEF(CONFIG_SHARE, break);
 
@@ -1080,6 +1098,8 @@ void cpu_exec(uint64_t n) {
       if (intr != INTR_EMPTY) {
         Loge("NEMU raise intr");
         cpu.pc = raise_intr(intr, cpu.pc);
+        trace_write_interrupt(intr, cpu.pc);
+        trace_inst_over();
 
         // Settle instruction counting for not end BB.
         #ifdef CONFIG_INSTR_CNT_BY_BB
@@ -1183,4 +1203,6 @@ void cpu_exec(uint64_t n) {
     #endif // CONFIG_SHARE
   }
   pop_context();
+  extern void trace_end();
+  trace_end();
 }

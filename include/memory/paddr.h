@@ -62,6 +62,7 @@ static inline bool in_pmem(paddr_t addr) {
   }
 }
 
+word_t trace_pmem_read(paddr_t addr, int len);
 word_t paddr_read(paddr_t addr, int len, int type, int trap_type, int mode, vaddr_t vaddr);
 /* Read an address that the caller has already classified as PMEM. */
 __attribute__((visibility("hidden")))

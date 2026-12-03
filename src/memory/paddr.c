@@ -102,6 +102,10 @@ static inline word_t pmem_read(paddr_t addr, int len) {
   return host_read(guest_to_host(addr), len);
 }
 
+word_t trace_pmem_read(paddr_t addr, int len) {
+  return pmem_read(addr, len);
+}
+
 #ifdef CONFIG_RV_AME
 static inline void pmem_dispatch_matrix_read(paddr_t base, paddr_t stride,
                                              int row, int column, int msew, bool transpose,

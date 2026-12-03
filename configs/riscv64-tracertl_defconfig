@@ -1,0 +1,5 @@
+# layer: riscv64/xs/base.config
+# layer: riscv64/xs/kmh/v3/base.config
+# layer: riscv64/xs/dut.config
+
+# CONFIG_PERF_OPT is not set

@@ -136,6 +136,9 @@ static inline int parse_args(int argc, char *argv[]) {
     {"dump-mem"           , required_argument, NULL, 'M'},
     {"dump-reg"           , required_argument, NULL, 'R'},
 
+    // trace rtl
+    {"tracefile"          , required_argument, NULL, 21},
+
     {0          , 0                , NULL,  0 },
   };
   int o;
@@ -276,6 +279,12 @@ static inline int parse_args(int argc, char *argv[]) {
         break;
       case 14: sscanf(optarg, "%lu", &warmup_interval); break;
 
+      case 21: {
+        extern void set_trace_writer_file(char *name);
+        set_trace_writer_file(optarg);
+        break;
+      }
+
       default:
         printf("Usage: %s [OPTION...] IMAGE [args]\n\n", argv[0]);
         printf("\t-b,--batch              run with batch mode\n");
@@ -317,6 +326,7 @@ static inline int parse_args(int argc, char *argv[]) {
 //        printf("\t--cpt-id                checkpoint id\n");
         printf("\t-M,--dump-mem=DUMP_FILE dump memory into FILE\n");
         printf("\t-R,--dump-reg=DUMP_FILE dump register value into FILE\n");
+        printf("\t--tracefile=FILE, generate trace to FILE for tracertl\n");
         printf("\n");
         exit(0);
     }
@@ -336,6 +346,9 @@ void init_monitor(int argc, char *argv[]) {
 
   /* Open the log file. */
   init_log(log_file, fast_log, small_log);
+
+  extern void init_trace_writer();
+  init_trace_writer();
 
   if (warmup_interval == 0) {
     warmup_interval = checkpoint_interval;

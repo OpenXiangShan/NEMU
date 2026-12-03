@@ -59,6 +59,14 @@ static word_t vaddr_read_cross_page(vaddr_t addr, int len, int type, int trap_ty
       paddr = (mmu_ret & ~PAGE_MASK) | (vaddr & PAGE_MASK);
     }
 
+    extern void trace_write_pc_pa(uint64_t pa);
+    extern void trace_write_mem_pa(uint64_t pa);
+    if (type == MEM_TYPE_IFETCH) {
+      trace_write_pc_pa(paddr);
+    } else {
+      trace_write_mem_pa(paddr);
+    }
+
 #ifdef CONFIG_MULTICORE_DIFF
     if (trap_type == MEM_TYPE_IFETCH) {
       if (!isa_pmp_check_permission(paddr, 1, MEM_TYPE_IFETCH, cpu.mode) ||
@@ -154,6 +162,15 @@ static word_t vaddr_mmu_read(struct Decode *s, vaddr_t addr, int len, int type, 
   int ret = pg_base & PAGE_MASK;
   if (ret == MEM_RET_OK) {
     addr = pg_base | (addr & PAGE_MASK);
+
+    extern void trace_write_pc_pa(uint64_t pa);
+    extern void trace_write_mem_pa(uint64_t pa);
+    if (type == MEM_TYPE_IFETCH) {
+      trace_write_pc_pa(addr);
+    } else {
+      trace_write_mem_pa(addr);
+    }
+
 #ifdef CONFIG_MULTICORE_DIFF
     if (trap_type == MEM_TYPE_IFETCH) {
       if (!isa_pmp_check_permission(addr, len, MEM_TYPE_IFETCH, cpu.mode) ||
@@ -205,6 +222,8 @@ static void vaddr_mmu_write(struct Decode *s, vaddr_t addr, int len, word_t data
   int ret = pg_base & PAGE_MASK;
   if (ret == MEM_RET_OK) {
     addr = pg_base | (addr & PAGE_MASK);
+    extern void trace_write_mem_pa(uint64_t pa);
+    trace_write_mem_pa(addr);
     ref_log_cpu("mmu_write: vaddr 0x%lx, paddr 0x%lx, len %d, data 0x%lx",
         vaddr, addr, len, data);
     paddr_write(addr, len, data, cpu.mode, vaddr);
