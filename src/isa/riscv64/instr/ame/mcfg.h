@@ -82,7 +82,12 @@ def_EHelper(msetcfg) {
   if (idx >= 8) {
     longjmp_exception(EX_II);
   }
-  cpu.mcfg[idx].val = reg_l(s->src1.reg);
+  mcfg_t cfg;
+  cfg.val = reg_l(s->src1.reg);
+  if (!is_supported_mcfg(cfg)) {
+    longjmp_exception(EX_II);
+  }
+  cpu.mcfg[idx].val = cfg.val;
   mp_set_dirty();
 }
 

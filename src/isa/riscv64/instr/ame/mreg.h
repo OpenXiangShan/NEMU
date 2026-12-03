@@ -82,6 +82,15 @@ static inline bool is_raw_fp4(mcfg_t cfg) {
   return cfg.table_set == 0 && is_raw_fp4_type_code(cfg);
 }
 
+/* Only table 0 is defined by the spec, and its type codes 0..12 are the ones
+ * this model implements.  fp2pack4/fp2pack5 (13/14) are defined by the spec but
+ * have no semantics here, and 15 is Reserved, so 13..15 are all unsupported.
+ * mcfg[XLEN-1:8] is architecturally ignored by hardware, hence the high bits
+ * are deliberately not inspected. */
+static inline bool is_supported_mcfg(mcfg_t cfg) {
+  return cfg.table_set == 0 && cfg.type_code < MTYPECODE_FP2PACK4;
+}
+
 static inline int check_mtreg_num(int num) {
 #ifdef CONFIG_AME_REG_ACCESS_CHECK
   assert(num >= 0 && num < 4);
