@@ -92,7 +92,9 @@ def_EHelper(mgetcfg) {
   if (idx >= 8) {
     longjmp_exception(EX_II);
   }
-  reg_l(s->dest.reg) = cpu.mcfg[idx].val;
+  if (s->dest.reg != 0) {
+    reg_l(s->dest.reg) = cpu.mcfg[idx].val;
+  }
 }
 
 def_EHelper(msyncreset) {
