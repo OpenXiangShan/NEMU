@@ -101,8 +101,10 @@ def_EHelper(mmacc) {
               int64_t result = (int64_t)tmp_reg[1] * (int64_t)tmp_reg[2] + (int64_t)tmp_reg[0];
               if (result > int_max) {
                 result = int_max;
+                msat->val = 1;
               } else if (result < int_min) {
                 result = int_min;
+                msat->val = 1;
               }
               set_mreg(td, i, j, result, dsize);
             } else {
@@ -115,6 +117,8 @@ def_EHelper(mmacc) {
 #ifdef CONFIG_AME_MMACC_VECTORIZE
     }
 #endif
+    // Sticky saturation flag, mirrored into mcsr the same way mfflags is.
+    mcsr->msat = msat->val;
   } else /* MMACC_TYPE_FLOAT */ {
 #ifndef CONFIG_FPU_NONE
     ame_fp_matrix_begin(mfrm->val);
