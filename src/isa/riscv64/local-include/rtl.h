@@ -25,7 +25,32 @@
 #define FBOX_MASK 0xFFFFFFFF00000000ull
 #define HFBOX_MASK 0xFFFFFFFFFFFF0000ull
 
-#ifdef CONFIG_RV_ZICFILP
+#ifdef CONFIG_RV_CFI
+#ifdef CONFIG_RV_CFI_DEBUG
+extern const char *riscv64_cfi_op;
+
+#define CFI_LOG(s, event, fmt, ...) \
+  log_write("[CFI] " event " pc=" FMT_WORD " instr=0x%0*lx mode=%s " fmt "\n", \
+      (s)->pc, (int)(((s)->snpc - (s)->pc) * 2), (word_t)(s)->isa.instr.val, \
+      isa_get_privilege_mode_str(), ##__VA_ARGS__)
+
+// Keep the operation name available if an access exits the helper via longjmp.
+#define CFI_LOG_SHADOW_STACK(s, op, fmt, ...) \
+  do { \
+    riscv64_cfi_op = (op); \
+    CFI_LOG(s, "exec", "op=%s " fmt, riscv64_cfi_op, ##__VA_ARGS__); \
+  } while (0)
+
+static inline void cfi_log_ssp_csr(Decode *s, word_t csrid, const char *op) {
+  if (csrid == CSR_SSP) {
+    CFI_LOG_SHADOW_STACK(s, op, "ssp=" FMT_WORD, ssp->val);
+  }
+}
+#else
+#define CFI_LOG(...) ((void)0)
+#define CFI_LOG_SHADOW_STACK(...) ((void)0)
+#endif
+
 static inline bool riscv64_zicfilp_enabled(uint32_t mode, bool virtual_mode) {
   if (mode == MODE_M) {
     return mseccfg->mlpe;
@@ -50,6 +75,12 @@ static inline void riscv64_zicfilp_update_elp(Decode *s) {
       BITS(s->isa.instr.val, 11, 7) : BITS(s->isa.instr.val, 19, 15);
     cpu.elp = (rs1 != 1 && rs1 != 5 && rs1 != 7) ?
       ELP_LP_EXPECTED : ELP_NO_LP_EXPECTED;
+#ifdef CONFIG_RV_CFI_DEBUG
+    if (cpu.elp == ELP_LP_EXPECTED) {
+      CFI_LOG(s, "exec", "op=%s rs1=x%u expect=LPAD",
+          s->snpc - s->pc == 2 ? (s->isa.instr.val & 0x1000 ? "c.jalr" : "c.jr") : "jalr", rs1);
+    }
+#endif
   }
 }
 
@@ -63,8 +94,36 @@ static inline void riscv64_zicfilp_update_elp(Decode *s) { (void)s; }
 static inline void riscv64_zicfilp_refresh_elp(void) {}
 #endif
 
-#ifdef CONFIG_RV_ZICFILP
+#ifdef CONFIG_RV_CFI
 void riscv64_raise_software_check(word_t tval);
+#endif
+
+#ifdef CONFIG_RV_CFI
+static inline bool riscv64_zicfiss_enabled(uint32_t mode, bool virtual_mode) {
+  if (mode == MODE_M) {
+    return false;
+  }
+  if (mode == MODE_S) {
+#ifdef CONFIG_RVH
+    return menvcfg->sse && (virtual_mode ? henvcfg->sse : true);
+#else
+    (void)virtual_mode;
+    return menvcfg->sse;
+#endif
+  }
+  if (mode == MODE_U) {
+#ifdef CONFIG_RVH
+    return menvcfg->sse && (virtual_mode ? (henvcfg->sse && senvcfg->sse) : senvcfg->sse);
+#else
+    (void)virtual_mode;
+    return menvcfg->sse && senvcfg->sse;
+#endif
+  }
+  return false;
+}
+
+void riscv64_priv_sspush(Decode *s, rtlreg_t src);
+void riscv64_priv_sspopchk(Decode *s, rtlreg_t src);
 #endif
 
 // The bit pattern for a default generated 32-bit floating-point NaN
