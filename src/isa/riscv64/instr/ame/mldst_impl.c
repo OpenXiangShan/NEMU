@@ -187,6 +187,15 @@ void exec_mst(Decode *s, uint64_t base_addr, uint64_t row_byte_stride,
 
 void mld(Decode *s, bool is_trans, char m_name) {
   uint64_t td = s->dest.reg;
+
+  // Matrix load/store instructions encode an operand class (A/B/C) that
+  // determines the register class: A/B accesses use tr0-tr3 and C accesses
+  // use acc0-acc3. A mismatch is an illegal instruction (load-store.adoc).
+  if (m_name == 'a' || m_name == 'b') {
+    if (td > 3) { longjmp_exception(EX_II); }
+  } else if (m_name == 'c') {
+    if (td < 4) { longjmp_exception(EX_II); }
+  }
   uint8_t dsize = get_size(cpu.mcfg[td]);
   bool raw_fp4 = validate_raw_fp4_access(cpu.mcfg[td], td, m_name);
   uint64_t rmax_mreg = 0, cmax_mreg = 0;
@@ -216,6 +225,13 @@ void mld(Decode *s, bool is_trans, char m_name) {
 
 void mst(Decode *s, bool is_trans, char m_name) {
   uint64_t ts3 = s->dest.reg;
+
+  // Mirror of mld(): enforce the A/B/C register class on stores.
+  if (m_name == 'a' || m_name == 'b') {
+    if (ts3 > 3) { longjmp_exception(EX_II); }
+  } else if (m_name == 'c') {
+    if (ts3 < 4) { longjmp_exception(EX_II); }
+  }
   uint8_t dsize = get_size(cpu.mcfg[ts3]);
   bool raw_fp4 = validate_raw_fp4_access(cpu.mcfg[ts3], ts3, m_name);
   uint64_t rmax_mreg = 0, cmax_mreg = 0;
