@@ -71,14 +71,15 @@ def_EHelper(mmacc) {
   }
 #ifdef CONFIG_AME_TILEREG_UB_CHECK
   if (tile_m != 0 && tile_n != 0 && tile_k != 0) {
-    ame_matrix_region_check_read(ts1, tile_m, tile_k << s1size, s->pc);
-    ame_matrix_region_check_read(ts2, tile_n, tile_k << s2size, s->pc);
+    ame_matrix_region_check_read(ts1, tile_m, ((tile_k + get_pack(s1mcfg) - 1) / get_pack(s1mcfg)) << s1size, s->pc);
+    ame_matrix_region_check_read(ts2, tile_n, ((tile_k + get_pack(s2mcfg) - 1) / get_pack(s2mcfg)) << s2size, s->pc);
     ame_matrix_region_check_read(td, tile_m, tile_n << dsize, s->pc);
   }
 #endif // CONFIG_AME_TILEREG_UB_CHECK
 #ifndef CONFIG_SHARE_REF
   // When NEMU is not used as a reference model, execute MMA here directly.
   if (mmacc_type == MMACC_TYPE_INTEGER) {
+    bool packed = get_pack(s1mcfg) == 2;
     bool s1_signed = is_signed_int_mtype(s1mcfg.type_code);
     bool s2_signed = is_signed_int_mtype(s2mcfg.type_code);
 #ifdef CONFIG_AME_MMACC_VECTORIZE
@@ -94,8 +95,8 @@ def_EHelper(mmacc) {
       for (uint64_t i = 0; i < tile_m; i++) {
         for (uint64_t j = 0; j < tile_n; j++) {
           for (uint64_t k = 0; k < tile_k; k++) {
-            get_mreg(ts1, i, k, &tmp_reg[1], s1size, s1_signed);
-            get_mreg(ts2, j, k, &tmp_reg[2], s2size, s2_signed);
+            tmp_reg[1] = mma_int_operand(ts1, i, k, packed, s1_signed);
+            tmp_reg[2] = mma_int_operand(ts2, j, k, packed, s2_signed);
             get_mreg(td, i, j, &tmp_reg[0], dsize, true);
             if (msaten->val) {
               int64_t result = (int64_t)tmp_reg[1] * (int64_t)tmp_reg[2] + (int64_t)tmp_reg[0];
@@ -143,6 +144,7 @@ def_EHelper(mmacc) {
       case FLOAT_MMACC_BF16_BF16_FP32:
         FPCALL_TYPE = FPCALL_BF16;
         break;
+      case FLOAT_MMACC_TF32_TF32_FP32:
       case FLOAT_MMACC_FP32_FP32_FP32:
         FPCALL_TYPE = FPCALL_W32;
         break;
@@ -162,6 +164,10 @@ def_EHelper(mmacc) {
         for (uint64_t k = 0; k < tile_k; k++) {
           get_mreg(ts1, i, k, &tmp_reg[1], s1size, false);
           get_mreg(ts2, j, k, &tmp_reg[2], s2size, false);
+          if (float_mmacc_type == FLOAT_MMACC_TF32_TF32_FP32) {
+            tmp_reg[1] &= UINT32_C(0xffffe000);
+            tmp_reg[2] &= UINT32_C(0xffffe000);
+          }
 
           get_mreg(td, i, j, &tmp_reg[0], dsize, false);
           rtl_hostcall(s, HOSTCALL_MFP, &tmp_reg[0], &tmp_reg[1], &tmp_reg[2],

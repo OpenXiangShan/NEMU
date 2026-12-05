@@ -19,6 +19,7 @@
 #ifdef CONFIG_RV_AME
 
 #include "mcompute_impl.h"
+#include <ame/raw-fp4.h>
 #include <cpu/cpu.h>
 #include <fenv.h>
 #include <float.h>
@@ -102,6 +103,18 @@ void require_matrix() {
   // #endif
 }
 
+#ifndef CONFIG_SHARE_REF
+rtlreg_t mma_int_operand(int reg, uint64_t row, uint64_t k, bool packed, bool is_signed) {
+  if (packed) {
+    int value = raw_fp4_get_nibble(mtreg_l8(reg, row, k / 2), k);
+    return is_signed && value >= 8 ? value - 16 : value;
+  }
+  rtlreg_t value;
+  get_mreg(reg, row, k, &value, 0, is_signed);
+  return value;
+}
+#endif
+
 uint8_t get_pack(mcfg_t cfg) {
   switch (cfg.type_code) {
     case MTYPECODE_INT4:
@@ -152,6 +165,9 @@ float_mmacc_type_t get_float_mmacc_type(
   } else if (d_type == MTYPECODE_FP32 &&
       s1_type == MTYPECODE_FP32 && s2_type == MTYPECODE_FP32) {
     return FLOAT_MMACC_FP32_FP32_FP32;
+  } else if (d_type == MTYPECODE_FP32 &&
+      s1_type == MTYPECODE_TF32 && s2_type == MTYPECODE_TF32) {
+    return FLOAT_MMACC_TF32_TF32_FP32;
   } else if (d_type == MTYPECODE_FP32 &&
       s1_type == MTYPECODE_FP8E4M3 && s2_type == MTYPECODE_FP8E4M3) {
     return FLOAT_MMACC_FP8E4M3_FP8E4M3_FP32;
