@@ -23,6 +23,8 @@ The test executes encoded instructions through NEMU and checks registers,
 memory writes, flags, permissions, trap state and the absence of pending
 commands after completion. To compare a guest against the RTL, pass this
 shared object to the matching XSAI emulator with `--diff "$ref"`.
+For standalone EVU memory tests, disable `PERF_OPT` and enable
+`RV_PMA_CHECK` and `RV_PMP_CHECK` so guest-configured permissions take effect.
 
 Select the optional families in `make menuconfig` before building. Match the
 two configuration bits to the hardware so the guest sees the same EVCAP.
