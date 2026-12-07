@@ -48,7 +48,11 @@ instruction, flags, exception and saturation at ordered completion.
 Drain events publish accumulated asynchronous status. Dedicated APIs expose
 committed VRF data, its valid-register bitmap and the 13-word EVU CSR
 snapshot. The scalar register-copy layout is shared with ordinary XSAI.
-The legacy checkpoint format requires an inactive EVU context.
+The legacy NEMU checkpoint format accepts the EVU only in its reset state.
+Turning off MEVSTATE preserves previously written registers, configuration
+and flags. In-process difftest replay saves the VRF, defined registers and
+pending commands, including partially observed stores. Run the host regression
+with `--snapshot` after the shared object path to exercise rollback.
 
 For an arithmetic trace, run the host regression with one of the following
 argument pairs after the shared object path. Output paths are chosen by the

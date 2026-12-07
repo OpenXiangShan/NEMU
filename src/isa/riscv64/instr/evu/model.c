@@ -74,7 +74,6 @@ void evu_csr_check(uint32_t addr, bool is_write) {
 
 static void evu_summary(void) {
   mstatus->xs = cpu.evu.state & 3;
-  mstatus->sd = mstatus->xs == 3 || mstatus->fs == 3 || mstatus->vs == 3 || mstatus->ms == 3;
   IFDEF(CONFIG_SHARE, csr_difftest_mark_dirty());
 }
 
@@ -171,17 +170,61 @@ static uint32_t write_group_mask(uint8_t regs) {
   return (UINT32_C(1) << regs) - 1;
 }
 
+static const riscv64_EvuState reset_state = {
+  .vl = EVU_VLEN_BITS / 32, .vtype = 2 << 3, .vlenb = EVU_VLEN_BYTES
+};
+
+bool evu_checkpoint_is_reset(void) {
+  return !count && !defined_registers && memcmp(&cpu.evu, &reset_state, sizeof(reset_state)) == 0;
+}
+
 void evu_reset(void) {
   head = count = 0;
   reserve_job();
   memset(jobs, 0, capacity * sizeof(*jobs));
   asynchronous = false;
   defined_registers = 0;
-  memset(&cpu.evu, 0, sizeof(cpu.evu));
-  cpu.evu.vlenb = EVU_VLEN_BYTES;
-  cpu.evu.vl = EVU_VLEN_BITS / 32;
-  cpu.evu.vtype = 2 << 3;
+  cpu.evu = reset_state;
 }
+
+#ifdef CONFIG_SHARE
+/* Same-process replay. Jobs contain arrays of values and physical addresses;
+ * encode them in FIFO order so a wrapped or resized ring can be restored. */
+typedef struct {
+  riscv64_EvuState state;
+  uint32_t defined, count;
+} EvuReplayState;
+
+size_t difftest_evu_replay_state_size(void) {
+  return sizeof(EvuReplayState) + (size_t)count * sizeof(EvuJob);
+}
+
+int difftest_evu_replay_state_save(void *buffer, size_t bytes) {
+  if (!buffer || bytes != difftest_evu_replay_state_size()) return 1;
+  EvuReplayState snapshot = { cpu.evu, defined_registers, count };
+  memcpy(buffer, &snapshot, sizeof(snapshot));
+  uint8_t *next = (uint8_t *)buffer + sizeof(snapshot);
+  for (unsigned i = 0; i < count; ++i, next += sizeof(EvuJob))
+    memcpy(next, &jobs[(head + i) % capacity], sizeof(EvuJob));
+  return 0;
+}
+
+int difftest_evu_replay_state_restore(const void *buffer, size_t bytes) {
+  if (!buffer || bytes < sizeof(EvuReplayState)) return 1;
+  EvuReplayState snapshot;
+  memcpy(&snapshot, buffer, sizeof(snapshot));
+  const size_t job_bytes = bytes - sizeof(snapshot);
+  /* Capacity only grows during forward execution. */
+  if (snapshot.count > capacity || job_bytes != (size_t)snapshot.count * sizeof(EvuJob)) return 1;
+  memcpy(jobs, (const uint8_t *)buffer + sizeof(snapshot), job_bytes);
+  head = 0;
+  count = snapshot.count;
+  cpu.evu = snapshot.state;
+  defined_registers = snapshot.defined;
+  evu_summary();
+  return 0;
+}
+#endif
 
 static void overlay_job_register(const EvuJob *job, uint32_t reg, uint8_t *data) {
   if (!job->writes_vrf || reg < job->write_reg || reg >= job->write_reg + job->write_regs)
@@ -597,6 +640,12 @@ int difftest_evu_store(uint64_t addr, const void *data, uint64_t mask) {
       ++job->written;
     }
   }
+#ifdef CONFIG_STORE_LOG
+  /* Scalar store hashes have their own stream. EVU stores participate in the
+   * same memory undo log so overlapping scalar writes roll back in order. */
+  for (unsigned byte = 0; byte < sizeof(expected); byte += 8)
+    if ((mask >> byte) & 0xff) pmem_record_store(addr + byte);
+#endif
   memcpy(guest_to_host(addr), expected, sizeof(expected));
   return 0;
 }

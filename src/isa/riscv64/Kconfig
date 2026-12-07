@@ -248,27 +248,25 @@ config CUSTOM_EVU
     and configuration state separate from core RVV.
 
 config CUSTOM_EVU_VLEN
-  int "External vector register length in bits"
+  int
   depends on CUSTOM_EVU
   default 4096
-  range 512 4096
 
 config CUSTOM_EVU_DLEN
-  int "External vector datapath width in bits"
+  int
   depends on CUSTOM_EVU
   default 512
-  range 64 1024
 
 config CUSTOM_EVU_MATRIX_OPERANDS
   bool "EVU packed INT4 and scaled matrix operand instructions"
-  depends on CUSTOM_EVU && CUSTOM_EVU_VLEN = 4096 && CUSTOM_EVU_DLEN = 512
+  depends on CUSTOM_EVU
   default n
   help
     Enable family 7 of the native arithmetic descriptor and EVCAP[36].
 
 config CUSTOM_EVU_PACKED_E4M3_PRODUCT
   bool "EVU packed E4M3FN widening multiply"
-  depends on CUSTOM_EVU && CUSTOM_EVU_VLEN = 4096 && CUSTOM_EVU_DLEN = 512
+  depends on CUSTOM_EVU
   default n
   help
     Implement xv.mul.f32.e4m3 at custom0 funct7 0x2f and advertise EVCAP[37].

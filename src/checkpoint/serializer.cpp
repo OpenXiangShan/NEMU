@@ -28,6 +28,9 @@
 #include "../isa/riscv64/local-include/csr.h"
 #include <common.h>
 #include <isa.h>
+#ifdef CONFIG_CUSTOM_EVU
+extern "C" bool evu_checkpoint_is_reset(void);
+#endif
 
 #include <cinttypes>
 #include <iostream>
@@ -380,7 +383,8 @@ void Serializer::serializePMem(uint64_t inst_count, uint8_t *pmem_addr, uint8_t 
 
 void Serializer::serializeRegs(uint8_t* serialize_base_addr) {
 #ifdef CONFIG_CUSTOM_EVU
-  assert(cpu.evu.state == 0 && "Legacy checkpoint format cannot save an EVU context; drain/save it in software first");
+  if (!evu_checkpoint_is_reset())
+    xpanic("This checkpoint format cannot save live EVU registers, configuration or pending work.");
 #endif
   auto *intRegCpt = (uint64_t *) (serialize_base_addr + int_reg_cpt_addr);
   for (unsigned i = 0; i < 32; i++) {

@@ -10,5 +10,9 @@ CONFIG_PERF_OPT_SHARE=y
 # CONFIG_RV_SMCNTRPMF is not set
 # CONFIG_RV_SMCDELEG is not set
 # CONFIG_RV_ZABHA is not set
+# XSAI's trigger CSRs implement mcontrol6 in all four slots.
+# CONFIG_TDATA1_ICOUNT is not set
+# CONFIG_TDATA1_ITRIGGER is not set
+# CONFIG_TDATA1_ETRIGGER is not set
 
 CONFIG_CUSTOM_EVU=y

@@ -103,6 +103,7 @@ void pmem_record_store_effect(paddr_t addr, int len, word_t data);
 #endif
 
 #ifdef CONFIG_STORE_LOG
+void pmem_record_store(paddr_t addr);
 typedef struct {
 #ifdef CONFIG_LIGHTQS
   uint64_t inst_cnt;

@@ -24,6 +24,12 @@ int difftest_evu_drain(uint8_t flags, bool exception, uint8_t cause, uint64_t pc
 int difftest_evu_complete_v2(uint64_t pc, uint32_t instr, uint8_t flags, bool exception,
                              uint8_t cause, bool vxsat);
 void evu_reset(void);
+bool evu_checkpoint_is_reset(void);
+#ifdef CONFIG_SHARE
+size_t difftest_evu_replay_state_size(void);
+int difftest_evu_replay_state_save(void *buffer, size_t bytes);
+int difftest_evu_replay_state_restore(const void *buffer, size_t bytes);
+#endif
 void evu_execute(Decode *s, uint32_t instr, uint64_t base);
 void difftest_evu_set_async(bool enable);
 int difftest_evu_store(uint64_t addr, const void *data, uint64_t mask);
