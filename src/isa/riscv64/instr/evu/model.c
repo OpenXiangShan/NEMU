@@ -254,21 +254,22 @@ static void write_architectural_register(uint8_t reg, uint8_t regs, const uint8_
 
 static void preflight(EvuJob *job) {
   const bool store = job->opcode == EVU_STORE;
-  const bool write = store;
   const unsigned element_bytes = 1u << job->sew;
   const uint64_t byte_count = (uint64_t)job->vl * element_bytes;
   if (byte_count == 0)
     return;
   const uint64_t end = job->base + byte_count - 1;
-  if ((job->base & (element_bytes - 1)) || end < job->base) {
+  const bool misaligned = (job->base & (element_bytes - 1)) != 0;
+  if (misaligned || end < job->base) {
     cpu.trapInfo.tval = job->base;
-    longjmp_exception(end < job->base ? (store ? EX_SAF : EX_LAF) : (store ? EX_SAM : EX_LAM));
+    longjmp_exception(misaligned ? (store ? EX_SAM : EX_LAM) : (store ? EX_SAF : EX_LAF));
   }
 
+  const bool full_line_store = store && !(job->base & 63) && !(byte_count & 63);
   for (uint64_t line = job->base & ~UINT64_C(63);; line += 64) {
     const uint64_t probe = line < job->base ? job->base : line;
-    paddr_t read_pa = 0;
-    for (unsigned phase = 0; phase < (write ? 2u : 1u); ++phase) {
+    paddr_t physical_line = 0;
+    for (unsigned phase = full_line_store; phase < (store ? 2u : 1u); ++phase) {
       const int type = phase ? MEM_TYPE_WRITE : MEM_TYPE_READ;
       int cause;
       PUSH_CONTEXT(&cause);
@@ -286,12 +287,11 @@ static void preflight(EvuJob *job) {
           cpu.trapInfo.tval = probe;
           longjmp_exception(store || phase ? EX_SAF : EX_LAF);
         }
-        if (phase && pa != read_pa) {
+        if (phase && !full_line_store && pa != physical_line) {
           cpu.trapInfo.tval = probe;
           longjmp_exception(EX_SAF);
         }
-        if (!phase)
-          read_pa = pa;
+        physical_line = pa;
       }
       pop_context();
       if (cause) {
@@ -310,7 +310,7 @@ static void preflight(EvuJob *job) {
     for (uint32_t i = 0; i < job->vl; ++i) {
       const uint64_t va = job->base + (uint64_t)i * element_bytes;
       if ((va & ~UINT64_C(63)) == line)
-        job->physical[i] = read_pa | (va & 63);
+        job->physical[i] = physical_line | (va & 63);
     }
     if (line == (end & ~UINT64_C(63)))
       break;

@@ -1594,6 +1594,13 @@ int main(int argc, char **argv) {
     write_evu_csr(0xbc8, 1);
     write_evu_csr(0x8c1, 0);
     evu(setvli_insn(0x10, 0, 10), 32, 0);
+    for (unsigned store_op = 0; store_op < 2; ++store_op) {
+      const uint32_t memory_op = insn(store_op ? 0x11 : 0x10, 2, 8, 10, 0);
+      CPU_state fault = run_raw(memory_op, UINT64_MAX);
+      CHECK(fault.mcause == (store_op ? 6 : 4) && fault.mtval == UINT64_MAX && pending() == 0);
+      fault = run_raw(memory_op, UINT64_MAX - 3);
+      CHECK(fault.mcause == (store_op ? 7 : 5) && fault.mtval == UINT64_MAX - 3 && pending() == 0);
+    }
     const uint64_t input = 0x80020000, output = 0x80021000;
     uint8_t source[128], zeros[128] = {0}, observed[128];
     for (unsigned i = 0; i < sizeof(source); ++i) source[i] = i + 1;
