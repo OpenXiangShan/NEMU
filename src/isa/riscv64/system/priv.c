@@ -17,6 +17,7 @@
 #include "common.h"
 #include <cpu/cpu.h>
 #include <cpu/difftest.h>
+#include <cpu/difftest/evu.h>
 #include <memory/paddr.h>
 #include <stdlib.h>
 #include <math.h>
@@ -949,7 +950,8 @@ inline word_t gen_status_sd(word_t status) {
   bool fs_dirty = xstatus.fs == EXT_CONTEXT_DIRTY;
   bool vs_dirty = xstatus.vs == EXT_CONTEXT_DIRTY;
   bool ms_dirty = xstatus.ms == EXT_CONTEXT_DIRTY;
-  return ((word_t)(fs_dirty || vs_dirty || ms_dirty)) << 63;
+  bool xs_dirty = MUXDEF(CONFIG_CUSTOM_EVU, xstatus.xs == EXT_CONTEXT_DIRTY, false);
+  return ((word_t)(fs_dirty || vs_dirty || ms_dirty || xs_dirty)) << 63;
 }
 
 #ifdef CONFIG_RV_SMCNTRPMF
@@ -1780,6 +1782,9 @@ static inline word_t smcdeleg_read_sireg2(uint64_t iselect) {
 #endif // CONFIG_RV_SMCDELEG
 
 static word_t csr_read(uint32_t csrid) {
+#ifdef CONFIG_CUSTOM_EVU
+  if (evu_csr_address(csrid)) return evu_csr_read(csrid);
+#endif
   word_t *src = csr_decode(csrid);
   switch (csrid) {
     /************************* Unprivileged and User-Level CSRs *************************/
@@ -2137,6 +2142,9 @@ void update_vsatp(const vsatp_t new_val) {
 #endif
 
 static void csr_write(uint32_t csrid, word_t src) {
+#ifdef CONFIG_CUSTOM_EVU
+  if (evu_csr_address(csrid)) { evu_csr_write(csrid, src); return; }
+#endif
   word_t *dest = csr_decode(csrid);
   IFDEF(CONFIG_SHARE, csr_difftest_mark_dirty());
   switch (csrid) {
@@ -3591,6 +3599,9 @@ static inline bool csrind_permit_check(const uint32_t addr) {
 #endif // CONFIG_RV_SMCSRIND
 
 static inline void csr_permit_check(uint32_t addr, bool is_write) {
+#ifdef CONFIG_CUSTOM_EVU
+  if (evu_csr_address(addr)) evu_csr_check(addr, is_write);
+#endif
   bool has_vi = false; // virtual instruction
   word_t *dest_access = csr_decode(addr);
   // check csr_exit, priv

@@ -131,13 +131,23 @@
   #define CSRS_UNPRIV_MATRIX(f)
 #endif // CONFIG_RV_AME
 
+#ifdef CONFIG_CUSTOM_EVU
+#define CSRS_UNPRIV_EVU(f) \
+  f(evcfg, 0x8c0) f(efflags, 0x8c1) f(evxsat, 0x8c2) \
+  f(mevstate, 0xbc8) f(evlenb, 0xcd0) f(evcap, 0xcd1) f(evstatus, 0xcd2) \
+  f(evcause, 0xcd3) f(evepc, 0xcd4) f(evtval, 0xcd5)
+#else
+#define CSRS_UNPRIV_EVU(f)
+#endif
+
 /** ALL **/
 #define CSRS_UNPRIV(f) \
   CSRS_SSP(f) \
   CSRS_UNPRIV_FLOAT(f) \
   CSRS_UNPRIV_COUNTER_TIMERS(f) \
   CSRS_UNPRIV_VECTOR(f) \
-  CSRS_UNPRIV_MATRIX(f)
+  CSRS_UNPRIV_MATRIX(f) \
+  CSRS_UNPRIV_EVU(f)
 
 
 /* Supervisor-level CSR */
@@ -653,6 +663,7 @@ CSR_STRUCT_START(ssp)
   uint64_t pad0: 64;
 CSR_STRUCT_END(ssp)
 #endif // CONFIG_RV_CFI
+CSR_STRUCT_DUMMY_LIST(CSRS_UNPRIV_EVU)
 
 /* Machine-Level CSR */
 

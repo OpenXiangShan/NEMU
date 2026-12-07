@@ -237,6 +237,42 @@ config CUSTOM_XVEXP2_BF16
   help
     Enable the non-standard vfexp2bf16.v instruction for BF16.
 
+config CUSTOM_EVU
+  bool "XSAI external vector execution reference"
+  depends on FPU_SOFT
+  default n
+  help
+    Model the independent XSAI external-vector architectural register bank and
+    its integer, floating-point, reduction, permutation, Exp2, quantization,
+    and LOAD/STORE commands. The custom0 instructions use a register bank
+    and configuration state separate from core RVV.
+
+config CUSTOM_EVU_VLEN
+  int "External vector register length in bits"
+  depends on CUSTOM_EVU
+  default 4096
+  range 512 4096
+
+config CUSTOM_EVU_DLEN
+  int "External vector datapath width in bits"
+  depends on CUSTOM_EVU
+  default 512
+  range 64 1024
+
+config CUSTOM_EVU_MATRIX_OPERANDS
+  bool "EVU packed INT4 and scaled matrix operand instructions"
+  depends on CUSTOM_EVU && CUSTOM_EVU_VLEN = 4096 && CUSTOM_EVU_DLEN = 512
+  default n
+  help
+    Enable family 7 of the native arithmetic descriptor and EVCAP[36].
+
+config CUSTOM_EVU_PACKED_E4M3_PRODUCT
+  bool "EVU packed E4M3FN widening multiply"
+  depends on CUSTOM_EVU && CUSTOM_EVU_VLEN = 4096 && CUSTOM_EVU_DLEN = 512
+  default n
+  help
+    Implement xv.mul.f32.e4m3 at custom0 funct7 0x2f and advertise EVCAP[37].
+
 config CUSTOM_TENSOR
   depends on !FPU_NONE
   bool "RISC-V Tensor Extension (Internal Spec)"

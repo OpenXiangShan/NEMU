@@ -180,6 +180,10 @@ All public target names are unchanged.
 Run `make menuconfig` to edit a configuration interactively and
 `make savedefconfig` to save it as a single-file `configs/defconfig`.
 
+For the XSAI external vector unit, build `riscv64-xs-evu-ref_defconfig`.
+See the [EVU reference](tools/evu-ref-test/README.md) for capability settings
+and the instruction regression.
+
 #### Cosimulation
 
 To test XS-GEM5 against NEMU, refer to [the doc of XS-GEM5 Difftest](https://github.com/OpenXiangShan/GEM5?tab=readme-ov-file#difftest-with-nemu).
