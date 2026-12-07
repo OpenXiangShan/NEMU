@@ -1363,6 +1363,48 @@ static uint64_t csr_good(unsigned addr, unsigned op, uint64_t value) {
   return result.gpr[5]._64;
 }
 
+static void check_pma_preflight(void) {
+  enum { CFG0 = 0x7c0, ADDR0 = 0x7c8, NAPOT = 0x18, C = 0x40, R = 1, W = 2 };
+  const uint64_t page = UINT64_C(0x80020000);
+  uint64_t saved_csrs[4096];
+  copy_csrs(saved_csrs, false);
+  const uint64_t original_cfg = csr_good(CFG0, 2, 0);
+  const uint64_t original_addr = csr_good(ADDR0, 1, (page >> 2) | 0x1ff);
+  const uint32_t operations[] = {insn(0x52, 2, 8, 10, 0), insn(0x53, 2, 8, 10, 0)};
+  uint8_t reg[VLEN_BYTES], before[VLEN_BYTES], line[64];
+  for (unsigned i = 0; i < sizeof(line); ++i) line[i] = 0x80 + i;
+  copy_mem(page, line, sizeof(line), true);
+  evu(setvli_insn(0x10, 0, 10), 1, 0);
+
+  // Reprogram the same entry and page so a stale permission cache is observable.
+  const unsigned permissions[] = {R | W, C, C | R, C | R | W, R | W};
+  for (unsigned i = 0; i < sizeof(permissions) / sizeof(permissions[0]); ++i) {
+    const unsigned perm = permissions[i];
+    csr_good(CFG0, 1, (original_cfg & ~UINT64_C(0xff)) | NAPOT | perm);
+    for (unsigned store = 0; store < 2; ++store) {
+      const unsigned needed = C | (store ? W : R);
+      read_reg(8, before);
+      CPU_state result = run_raw(operations[store], page);
+      if ((perm & needed) == needed) {
+        CHECK(result.mcause == 0 && result.pc == code + 4 && pending() == 1);
+        if (store) CHECK(store_event(page, line, 0xf) == 0);
+        CHECK(complete(code, operations[store], 0, false, 0) == 0);
+        read_reg(8, reg);
+        CHECK(!memcmp(reg, line, 4));
+      } else {
+        CHECK(result.mcause == (store ? 7 : 5) && result.mepc == code && result.mtval == page);
+        read_reg(8, reg);
+        CHECK(!memcmp(reg, before, sizeof(reg)));
+      }
+      CHECK(pending() == 0);
+    }
+  }
+  csr_good(CFG0, 1, original_cfg);
+  csr_good(ADDR0, 1, original_addr);
+  copy_csrs(saved_csrs, true);
+  puts("EVU PMA preflight: cacheability, read/write permissions and CSR reprogramming passed");
+}
+
 static void check_config_v2(void) {
   CHECK(pending() == 0);
   CPU_state saved_initial = initial;
@@ -1593,6 +1635,7 @@ int main(int argc, char **argv) {
     CHECK(!reset_state());
     write_evu_csr(0xbc8, 1);
     write_evu_csr(0x8c1, 0);
+    check_pma_preflight();
     evu(setvli_insn(0x10, 0, 10), 32, 0);
     for (unsigned store_op = 0; store_op < 2; ++store_op) {
       const uint32_t memory_op = insn(store_op ? 0x11 : 0x10, 2, 8, 10, 0);
@@ -1666,6 +1709,7 @@ int main(int argc, char **argv) {
   check_slides();
   check_vector_add_sequence();
   check_maximum_group_memory();
+  check_pma_preflight();
   check_gather_imm();
   check_scalar_fp_forms();
   check_memory_window();

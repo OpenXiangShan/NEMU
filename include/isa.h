@@ -80,6 +80,9 @@ static inline void isa_mmu_tlb_flush_guest_gvma(void) {
 #endif
 bool isa_pmp_check_permission(paddr_t addr, int len, int type, int mode);
 bool isa_pma_check_permission(paddr_t addr, int len, int type);
+#ifdef CONFIG_CUSTOM_EVU
+bool isa_pma_check_cacheable(paddr_t addr, int len, int type);
+#endif
 #ifdef CONFIG_RV_MBMC
 /**
  * @brief Check if the address is in the confidential memory.

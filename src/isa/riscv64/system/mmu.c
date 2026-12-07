@@ -2026,6 +2026,38 @@ bool isa_pmp_check_permission_mmode(paddr_t addr, int len, int type) {
 }
 #endif
 
+#ifdef CONFIG_RV_PMA_CHECK
+/* A partial match on a higher priority entry denies the entire access. */
+static uint8_t pma_match_config(paddr_t addr, int len) {
+  for (int i = 0; i < CONFIG_RV_PMA_ACTIVE_NUM; ++i) {
+    const protection_entry_cache_t *entry = &pma_entry_cache[i];
+    if (!entry->active) continue;
+    bool any_match = false, all_match = true;
+    for (int offset = 0; offset < len; offset += 1 << PMA_SHIFT) {
+      const word_t cur = addr + offset;
+      const bool match = entry->is_tor ? entry->lower <= cur && cur < entry->tor
+                                       : ((cur ^ entry->tor) & entry->mask) == 0;
+      any_match |= match;
+      all_match &= match;
+    }
+    if (any_match) return all_match ? entry->cfg : 0;
+  }
+  return 0;
+}
+#endif
+
+#ifdef CONFIG_CUSTOM_EVU
+bool isa_pma_check_cacheable(paddr_t addr, int len, int type) {
+#ifdef CONFIG_RV_PMA_CHECK
+  if (CONFIG_RV_PMA_ACTIVE_NUM != 0) {
+    const uint8_t required = PMA_C | (type == MEM_TYPE_WRITE ? PMA_W : PMA_R);
+    return (pma_match_config(addr, len) & required) == required;
+  }
+#endif
+  return true;
+}
+#endif
+
 bool isa_pma_check_permission(paddr_t addr, int len, int type) {
   if (ref_is_fast()) return true;
 #ifdef CONFIG_RV_PMA_CHECK
@@ -2044,56 +2076,17 @@ bool isa_pma_check_permission(paddr_t addr, int len, int type) {
     }
   }
 
-  bool allowed = false;
+  const uint8_t cfg = pma_match_config(addr, len);
+  bool allowed =
+    (type == MEM_TYPE_READ_EXEC && (cfg & PMA_R) && (cfg & PMA_X)) ||
+    (type == MEM_TYPE_READ_ATOMIC && (cfg & PMA_R) && (cfg & PMA_T)) ||
+    ((type == MEM_TYPE_READ || type == MEM_TYPE_IFETCH_READ ||
+      type == MEM_TYPE_WRITE_READ || type == MEM_TYPE_MATRIX_READ) && (cfg & PMA_R)) ||
+    ((type == MEM_TYPE_WRITE || type == MEM_TYPE_MATRIX_WRITE) && (cfg & PMA_W)) ||
+    (type == MEM_TYPE_IFETCH && (cfg & PMA_X)) ||
+    ((type == MEM_TYPE_READ || type == MEM_TYPE_WRITE ||
+      type == MEM_TYPE_WRITE_READ || type == MEM_TYPE_MATRIX_READ || type == MEM_TYPE_MATRIX_WRITE) && (cfg & (PMA_T | PMA_C)));
 
-  for (int i = 0; i < CONFIG_RV_PMA_ACTIVE_NUM; i++) {
-    protection_entry_cache_t *entry = &pma_entry_cache[i];
-    uint8_t cfg = entry->cfg;
-
-    if (entry->active) {
-
-      // Check each 4-byte sector of the access
-      bool any_match = false;
-      bool all_match = true;
-      for (word_t offset = 0; offset < len; offset += 1 << PMA_SHIFT) {
-        word_t cur_addr = addr + offset;
-        bool napot_match = ((cur_addr ^ entry->tor) & entry->mask) == 0;
-        bool tor_match = entry->lower <= cur_addr && cur_addr < entry->tor;
-        bool match = entry->is_tor ? tor_match : napot_match;
-        any_match |= match;
-        all_match &= match;
-      }
-      if (any_match) {
-        if (!all_match) {
-          allowed = false;
-          goto out;
-        }
-        allowed =
-          (type == MEM_TYPE_READ_EXEC && (cfg & PMA_R) && (cfg & PMA_X)) ||
-          (type == MEM_TYPE_READ_ATOMIC && (cfg & PMA_R) && (cfg & PMA_T)) ||
-          ((type == MEM_TYPE_READ || type == MEM_TYPE_IFETCH_READ ||
-            type == MEM_TYPE_WRITE_READ || type == MEM_TYPE_MATRIX_READ) && (cfg & PMA_R)) ||
-          ((type == MEM_TYPE_WRITE || type == MEM_TYPE_MATRIX_WRITE) && (cfg & PMA_W)) ||
-          (type == MEM_TYPE_IFETCH && (cfg & PMA_X)) ||
-          ((type == MEM_TYPE_READ || type == MEM_TYPE_WRITE ||
-            type == MEM_TYPE_WRITE_READ || type == MEM_TYPE_MATRIX_READ || type == MEM_TYPE_MATRIX_WRITE) && (cfg & PMA_T)) ||
-          ((type == MEM_TYPE_READ || type == MEM_TYPE_WRITE ||
-            type == MEM_TYPE_WRITE_READ || type == MEM_TYPE_MATRIX_READ || type == MEM_TYPE_MATRIX_WRITE) && (cfg & PMA_C)) ;
-        goto out;
-      }
-    }
-  }
-
-  // According to the RISC-V specification, for PMP (Physical Memory Protection)
-  // checks, if an address does not match any PMP entry, the processor must then
-  // check the current privilege mode. If the current mode is Machine mode (Mode M),
-  // no exception is raised; otherwise, an access fault must be reported.
-  // In contrast, for PMA (Physical Memory Attributes) checks, they are always
-  // enforced, even in Machine mode. If an address does not match any PMA entry,
-  // an access fault must be reported.
-
-  // So should return false here (indicates that none of PMA entries were matched)
-out:
   if (access_bit != 0 && likely(access_within_granularity(addr, len, PMA_CACHE_PAGE_SHIFT))) {
     word_t page_tag = addr >> PMA_CACHE_PAGE_SHIFT;
     permission_cache_entry_t *cache = select_pma_perm_cache(page_tag);

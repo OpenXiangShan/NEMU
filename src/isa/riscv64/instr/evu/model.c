@@ -282,7 +282,8 @@ static void preflight(EvuJob *job) {
           pa = (translated & ~PAGE_MASK) | (probe & PAGE_MASK);
         }
         pa &= ~UINT64_C(63);
-        if (!check_paddr(pa, 64, type, store ? MEM_TYPE_WRITE : type, cpu.mode, probe) || !in_pmem(pa) ||
+        if (!check_paddr(pa, 64, type, store ? MEM_TYPE_WRITE : type, cpu.mode, probe) ||
+            !isa_pma_check_cacheable(pa, 64, type) || !in_pmem(pa) ||
             !in_pmem(pa + 63) || (translated_mode && cpu.pbmt != 0)) {
           cpu.trapInfo.tval = probe;
           longjmp_exception(store || phase ? EX_SAF : EX_LAF);
