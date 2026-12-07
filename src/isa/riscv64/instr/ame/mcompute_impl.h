@@ -25,6 +25,7 @@
 #include "mcommon.h"
 
 void require_matrix();
+rtlreg_t mma_int_operand(int reg, uint64_t row, uint64_t k, bool packed, bool is_signed);
 uint8_t get_pack(mcfg_t cfg);
 bool is_signed_int_mtype(uint64_t type_code);
 uint8_t get_mma_op_amuctrl(uint64_t type_code);
@@ -47,6 +48,7 @@ typedef enum {
   FLOAT_MMACC_FP16_FP16_FP32,
   FLOAT_MMACC_BF16_BF16_FP32,
   FLOAT_MMACC_FP32_FP32_FP32,
+  FLOAT_MMACC_TF32_TF32_FP32,
   FLOAT_MMACC_FP8E4M3_FP8E4M3_FP32,
   FLOAT_MMACC_FP8E5M2_FP8E5M2_FP32,
 } float_mmacc_type_t;
