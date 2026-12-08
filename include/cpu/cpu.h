@@ -83,6 +83,10 @@ struct lightqs_reg_ss {
   uint64_t mstatus, mcause, mepc, sstatus, scause, sepc,
   satp, mip, mie, mscratch, sscratch, mideleg, medeleg,
   mtval, stval, mtvec, stvec;
+#ifdef CONFIG_RV_CFI
+  uint64_t ssp;
+  uint64_t elp;
+#endif
 #ifdef CONFIG_RV_MBMC
   uint64_t mbmc;
 #endif

@@ -206,6 +206,14 @@ config DEBUG
     Enable debug features, which include instruction tracing and watchpoint.
     Add -l <logfile path> to enable instruction tracing and log dump.
 
+config RV_CFI_DEBUG
+  bool "Trace RISC-V CFI instructions and faults"
+  depends on RV_CFI
+  default n
+  help
+    Log shadow stack and landing pad instructions, failed CFI checks and
+    their faults. In standalone mode, use -l <file> to save the log.
+
 config SIMPLE_LOG
   bool "Make log output simpler"
   default n

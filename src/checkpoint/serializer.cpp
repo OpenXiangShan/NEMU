@@ -413,7 +413,6 @@ void Serializer::serializeRegs(uint8_t* serialize_base_addr) {
   *pc = cpu.pc;
   Log("Writing PC: 0x%lx at addr 0x%x", cpu.pc, PC_CPT_ADDR);
 
-
   //  csr_writeback();
   auto *csrCpt = (uint64_t *)(serialize_base_addr + csr_reg_cpt_addr);
   //  Log("csrCpt: %p\n",csrCpt);
@@ -445,6 +444,11 @@ void Serializer::serializeRegs(uint8_t* serialize_base_addr) {
   mstatus_prepare->spie=mstatus_prepare->sie;
   mstatus_prepare->sie=0;
   mstatus_prepare->mpp=cpu.mode;
+#ifdef CONFIG_RV_CFI
+  // ELP is internal state. Save it through the architectural return slot so
+  // the restorer's MRET recreates the current execution state.
+  mstatus_prepare->mpelp=cpu.elp;
+#endif
 
 #ifdef CONFIG_RVH
   // checkpoint ub: mpp = 3, mpv = 1

@@ -28,7 +28,7 @@
 #include <setjmp.h>
 #include <unistd.h>
 #include <generated/autoconf.h>
-#ifdef CONFIG_RV_ZICFILP
+#ifdef CONFIG_RV_CFI
 #include "../isa/riscv64/local-include/intr.h"
 #endif
 #include <profiling/profiling_control.h>
@@ -262,6 +262,50 @@ _Noreturn void longjmp_exception(int ex_cause) {
   }
 }
 
+#ifdef CONFIG_RV_CFI_DEBUG
+const char *riscv64_cfi_op;
+
+static void cfi_log_fault(const Decode *s, word_t cause) {
+  const char *op = riscv64_cfi_op;
+  riscv64_cfi_op = NULL;
+  word_t tval = cpu.trapInfo.tval;
+
+  if (cause == EX_SWC) {
+    if (tval == SHADOW_STACK_FAULT || tval == LANDING_PAD_FAULT) {
+      CFI_LOG(s, "fault", "cause=%lu tval=" FMT_WORD " (%s)", cause, tval,
+          tval == SHADOW_STACK_FAULT ? "SHADOW_STACK_FAULT" : "LANDING_PAD_FAULT");
+    }
+    return;
+  }
+  if (!op) return;
+
+  const char *name;
+  switch (cause) {
+    case EX_SAM:  name = "store/AMO address misaligned"; break;
+    case EX_SAF:  name = "store/AMO access fault"; break;
+    case EX_SPF:  name = "store/AMO page fault"; break;
+    case EX_SGPF: name = "store/AMO guest-page fault"; break;
+    case EX_HWE:  name = "hardware error"; break;
+    case EX_II:   name = "illegal instruction"; break;
+    case EX_VI:   name = "virtual instruction"; break;
+    default: return;
+  }
+  if (cause == EX_II || cause == EX_VI) tval = MUXDEF(CONFIG_TVAL_EX_II, cpu.instr, 0);
+  CFI_LOG(s, "fault", "cause=%lu tval=" FMT_WORD " (%s) op=%s", cause, tval, name, op);
+}
+#endif
+
+#ifdef CONFIG_RV_CFI
+// Use the decoded bytes so a 16-bit instruction at a page boundary does not
+// access the next page when checking for a landing pad.
+static inline void check_decoded_landing_pad(const Decode *s) {
+  if ((s->isa.instr.val & MASK_LPAD) != MATCH_LPAD) {
+    CFI_LOG(s, "fail", "expected LPAD at indirect branch target");
+    riscv64_raise_software_check(LANDING_PAD_FAULT);
+  }
+}
+#endif
+
 #if defined(CONFIG_PERF_OPT) || defined(CONFIG_PERF_OPT_SHARE)
 static bool manual_cpt_quit = false;
 #define FILL_EXEC_TABLE(name) [concat(EXEC_ID_, name)] = &&concat(exec_, name),
@@ -432,16 +476,6 @@ uint64_t per_bb_profile(Decode *prev_s, Decode *s) {
 }
 #endif // CONFIG_PERF_OPT_SHARE
 
-#ifdef CONFIG_RV_ZICFILP
-// Use the decoded bytes so a 16-bit instruction at a page boundary does not
-// access the next page when checking for a landing pad.
-static inline void check_decoded_landing_pad(const Decode *s) {
-  if ((s->isa.instr.val & 0xfff) != 0x17) {
-    riscv64_raise_software_check(LANDING_PAD_FAULT);
-  }
-}
-#endif
-
 static void execute(int n) {
   Logtb("execute() Will execute %i instrs\n", n);
   n_remain = n;
@@ -470,7 +504,7 @@ static void execute(int n) {
     exec_table = icount_exec_table;
     decode_entry = &&icount_exec_nemu_decode;
   }
-#elif defined(CONFIG_RV_ZICFILP)
+#elif defined(CONFIG_RV_CFI)
   // Select the normal path for the landing-pad check below.
   const bool use_icount_dispatch = false;
 #endif
@@ -502,6 +536,7 @@ static void execute(int n) {
 
   // main loop
   while (true) {
+    IFDEF(CONFIG_RV_CFI_DEBUG, riscv64_cfi_op = NULL);
 #ifdef CONFIG_PERF_OPT_SHARE
     cpu.amo = false;
     cpu.pbmt = 0;
@@ -512,9 +547,9 @@ static void execute(int n) {
     this_s = s;
 #endif
     __attribute__((unused)) rtlreg_t ls0, ls1, ls2;
-#ifdef CONFIG_RV_ZICFILP
+#ifdef CONFIG_RV_CFI
     // Fetch must succeed first. The counting entries also check icount first.
-    if (unlikely(cpu.elp == 1) && !use_icount_dispatch && s->EHelper != &&exec_nemu_decode) {
+    if (unlikely(cpu.elp == ELP_LP_EXPECTED) && !use_icount_dispatch && s->EHelper != &&exec_nemu_decode) {
       check_decoded_landing_pad(s);
     }
 #endif
@@ -621,7 +656,7 @@ static void execute(int n) {
     save_globals(s);
     // Deliver a pending icount breakpoint before checking the landing pad.
     trigger_icount_check(cpu.TM);
-    IFDEF(CONFIG_RV_ZICFILP, if (unlikely(cpu.elp == 1)) check_decoded_landing_pad(s));
+    IFDEF(CONFIG_RV_CFI, if (unlikely(cpu.elp == ELP_LP_EXPECTED)) check_decoded_landing_pad(s));
     goto *icount_helper;
 #endif
   }
@@ -708,6 +743,10 @@ void lightqs_take_reg_snapshot() {
   reg_ss.stval = cpu.stval;
   reg_ss.mtvec = cpu.mtvec;
   reg_ss.stvec = cpu.stvec;
+#ifdef CONFIG_RV_CFI
+  reg_ss.ssp = cpu.ssp;
+  reg_ss.elp = cpu.elp;
+#endif
   reg_ss.mode = cpu.mode;
   reg_ss.lr_addr = cpu.lr_addr;
   reg_ss.lr_valid = cpu.lr_valid;
@@ -754,6 +793,10 @@ void lightqs_take_spec_reg_snapshot() {
   spec_reg_ss.stval = cpu.stval;
   spec_reg_ss.mtvec = cpu.mtvec;
   spec_reg_ss.stvec = cpu.stvec;
+#ifdef CONFIG_RV_CFI
+  spec_reg_ss.ssp = cpu.ssp;
+  spec_reg_ss.elp = cpu.elp;
+#endif
   spec_reg_ss.mode = cpu.mode;
   spec_reg_ss.lr_addr = cpu.lr_addr;
   spec_reg_ss.lr_valid = cpu.lr_valid;
@@ -807,6 +850,10 @@ uint64_t lightqs_restore_reg_snapshot(uint64_t n) {
   cpu.mideleg = reg_ss.mideleg;
   cpu.mtval = reg_ss.mtval;
   cpu.stval = reg_ss.stval;
+#ifdef CONFIG_RV_CFI
+  cpu.ssp = reg_ss.ssp;
+  cpu.elp = reg_ss.elp;
+#endif
   cpu.mode = reg_ss.mode;
   cpu.lr_addr = reg_ss.lr_addr;
   cpu.lr_valid = reg_ss.lr_valid;
@@ -840,10 +887,15 @@ static void execute(int n) {
   static Decode s;
   prev_s = &s;
   for (n_remain = n; n_remain > 0; n_remain -= 1) {
+    IFDEF(CONFIG_RV_CFI_DEBUG, riscv64_cfi_op = NULL);
 #ifdef CONFIG_LIGHTQS_DEBUG
     printf("ahead pc %lx %lx\n", g_nr_guest_instr, cpu.pc);
 #endif // CONFIG_LIGHTQS_DEBUG
     cpu.amo = false;
+#ifdef CONFIG_RV_CFI
+    cpu.shadow_stack_access = false;
+    cpu.cbo_access = false;
+#endif
     cpu.pbmt = 0;
 
 #ifdef CONFIG_TDATA1_ICOUNT
@@ -876,15 +928,7 @@ static void execute(int n) {
     cpu.pc = s.snpc;
     ref_log_cpu("pc = 0x%lx inst %x", s.pc, s.isa.instr.val);
 
-#ifdef CONFIG_RV_ZICFILP
-    if (unlikely(cpu.elp == 1)) {
-      // fetch_decode() has already preserved the normal variable-length
-      // instruction-fetch behavior and recorded all of the current instruction.
-      if ((s.isa.instr.val & 0x00000FFF) != 0x00000017) {
-        riscv64_raise_software_check(LANDING_PAD_FAULT);
-      }
-    }
-#endif
+    IFDEF(CONFIG_RV_CFI, if (unlikely(cpu.elp == ELP_LP_EXPECTED)) check_decoded_landing_pad(&s));
 
     s.EHelper(&s);
     IFDEF(CONFIG_TDATA1_ICOUNT, trigger_icount_retire(cpu.TM));
@@ -1045,8 +1089,13 @@ void cpu_exec(uint64_t n) {
     if (cause == NEMU_EXEC_EXCEPTION) {
       Loge("Handle NEMU_EXEC_EXCEPTION");
       cause = 0;
+      IFDEF(CONFIG_RV_CFI_DEBUG, cfi_log_fault(prev_s, g_ex_cause));
       cpu.pc = raise_intr(g_ex_cause, prev_s->pc);
       cpu.amo = false; // clean up
+#ifdef CONFIG_RV_CFI
+      cpu.shadow_stack_access = false;
+      cpu.cbo_access = false;
+#endif
       cpu.pbmt = 0;
       cpu.isVldst = false;
 #ifdef CONFIG_RVV

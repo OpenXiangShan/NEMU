@@ -129,11 +129,43 @@ def_EHelper(hinval_gvma) {
 // It's no need to distinguish n.
 
 def_EHelper(mop_r_n) {
-  rtl_li(s, ddest, 0);
+#ifdef CONFIG_RV_CFI
+  bool zicfiss_active = riscv64_zicfiss_enabled(
+      cpu.mode, MUXDEF(CONFIG_RVH, cpu.v, false));
+  uint32_t instr = s->isa.instr.val;
+
+  // Zicfiss redefines selected MOP.R.28 encodings. All other MOP.R
+  // encodings, and all of them while xSSE is clear, retain Zimop behavior.
+  if (zicfiss_active &&
+      (instr == MATCH_SSPOPCHK_X1 || instr == MATCH_SSPOPCHK_X5)) {
+    riscv64_priv_sspopchk(s, *dsrc1);
+  } else if (zicfiss_active && (instr & MASK_SSRDP) == MATCH_SSRDP &&
+             s->isa.instr.i.rd != 0) {
+    CFI_LOG(s, "exec", "op=ssrdp ssp=" FMT_WORD, ssp->val);
+    rtl_mv(s, ddest, &ssp->val);
+  } else
+#endif // CONFIG_RV_CFI
+  {
+    rtl_li(s, ddest, 0);
+  }
 }
 
 def_EHelper(mop_rr_n) {
-  rtl_li(s, ddest, 0);
+#ifdef CONFIG_RV_CFI
+  bool zicfiss_active = riscv64_zicfiss_enabled(
+      cpu.mode, MUXDEF(CONFIG_RVH, cpu.v, false));
+  uint32_t instr = s->isa.instr.val;
+
+  // Zicfiss redefines selected MOP.RR.7 encodings. The remaining encodings
+  // retain the ordinary Zimop result.
+  if (zicfiss_active &&
+      (instr == MATCH_SSPUSH_X1 || instr == MATCH_SSPUSH_X5)) {
+    riscv64_priv_sspush(s, *dsrc2);
+  } else
+#endif // CONFIG_RV_CFI
+  {
+    rtl_li(s, ddest, 0);
+  }
 }
 
 #endif // CONFIG_RV_ZIMOP
@@ -171,36 +203,42 @@ def_hst_template(hsv_d, 8)
 
 def_EHelper(csrrw) {
   save_globals(s);
+  IFDEF(CONFIG_RV_CFI_DEBUG, cfi_log_ssp_csr(s, id_src2->imm, "csrrw ssp"));
   riscv64_priv_csrrw(ddest, *dsrc1, id_src2->imm, s->isa.instr.i.rd);
   rtl_priv_next(s);
 }
 
 def_EHelper(csrrs) {
   save_globals(s);
+  IFDEF(CONFIG_RV_CFI_DEBUG, cfi_log_ssp_csr(s, id_src2->imm, "csrrs ssp"));
   riscv64_priv_csrrs(ddest, *dsrc1, id_src2->imm, s->isa.instr.i.rs1);
   rtl_priv_next(s);
 }
 
 def_EHelper(csrrc) {
   save_globals(s);
+  IFDEF(CONFIG_RV_CFI_DEBUG, cfi_log_ssp_csr(s, id_src2->imm, "csrrc ssp"));
   riscv64_priv_csrrc(ddest, *dsrc1, id_src2->imm, s->isa.instr.i.rs1);
   rtl_priv_next(s);
 }
 
 def_EHelper(csrrwi) {
   save_globals(s);
+  IFDEF(CONFIG_RV_CFI_DEBUG, cfi_log_ssp_csr(s, id_src2->imm, "csrrwi ssp"));
   riscv64_priv_csrrw(ddest, id_src1->imm, id_src2->imm, s->isa.instr.i.rd);
   rtl_priv_next(s);
 }
 
 def_EHelper(csrrsi) {
   save_globals(s);
+  IFDEF(CONFIG_RV_CFI_DEBUG, cfi_log_ssp_csr(s, id_src2->imm, "csrrsi ssp"));
   riscv64_priv_csrrs(ddest, id_src1->imm, id_src2->imm, s->isa.instr.i.rs1);
   rtl_priv_next(s);
 }
 
 def_EHelper(csrrci) {
   save_globals(s);
+  IFDEF(CONFIG_RV_CFI_DEBUG, cfi_log_ssp_csr(s, id_src2->imm, "csrrci ssp"));
   riscv64_priv_csrrc(ddest, id_src1->imm, id_src2->imm, s->isa.instr.i.rs1);
   rtl_priv_next(s);
 }
