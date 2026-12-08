@@ -1,0 +1,4 @@
+# XiangShan checkpoint-taking configuration with RV CFI enabled.
+# layer: riscv64/xs/cpt.config
+# layer: fragments/checkpoint/cpt.config
+CONFIG_RV_CFI=y

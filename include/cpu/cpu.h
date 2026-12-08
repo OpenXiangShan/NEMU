@@ -85,6 +85,7 @@ struct lightqs_reg_ss {
   mtval, stval, mtvec, stvec;
 #ifdef CONFIG_RV_CFI
   uint64_t ssp;
+  uint64_t elp;
 #endif
 #ifdef CONFIG_RV_MBMC
   uint64_t mbmc;

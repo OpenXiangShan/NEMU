@@ -745,6 +745,7 @@ void lightqs_take_reg_snapshot() {
   reg_ss.stvec = cpu.stvec;
 #ifdef CONFIG_RV_CFI
   reg_ss.ssp = cpu.ssp;
+  reg_ss.elp = cpu.elp;
 #endif
   reg_ss.mode = cpu.mode;
   reg_ss.lr_addr = cpu.lr_addr;
@@ -794,6 +795,7 @@ void lightqs_take_spec_reg_snapshot() {
   spec_reg_ss.stvec = cpu.stvec;
 #ifdef CONFIG_RV_CFI
   spec_reg_ss.ssp = cpu.ssp;
+  spec_reg_ss.elp = cpu.elp;
 #endif
   spec_reg_ss.mode = cpu.mode;
   spec_reg_ss.lr_addr = cpu.lr_addr;
@@ -850,6 +852,7 @@ uint64_t lightqs_restore_reg_snapshot(uint64_t n) {
   cpu.stval = reg_ss.stval;
 #ifdef CONFIG_RV_CFI
   cpu.ssp = reg_ss.ssp;
+  cpu.elp = reg_ss.elp;
 #endif
   cpu.mode = reg_ss.mode;
   cpu.lr_addr = reg_ss.lr_addr;
