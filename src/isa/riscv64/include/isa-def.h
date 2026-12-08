@@ -55,6 +55,8 @@ struct NonRegInterruptPending {
   bool platform_irp_vstip;
   bool from_aia_meip;
   bool from_aia_seip;
+  bool sel_plat_meip;
+  bool sel_plat_seip;
   bool lcofi_req;
 };
 
@@ -244,7 +246,8 @@ typedef struct {
   IpriosSort*    MIpriosSort;
   IpriosSort*    SIpriosSort;
   IpriosSort*   VSIpriosSort;
-  bool external_interrupt_select;
+  bool external_interrupt_select_plat_meip;
+  bool external_interrupt_select_plat_seip;
   uint64_t old_mtopei;
   uint64_t old_stopei;
   uint64_t old_vstopei;
@@ -392,7 +395,7 @@ typedef struct {
       uint32_t imm10     : 10;
       uint32_t ctrl      : 1;
       uint32_t res0      : 2;
-      uint32_t func      : 4;      
+      uint32_t func      : 4;
     } mcfgi;
     struct {
       uint32_t opcode    : 7;
@@ -413,7 +416,7 @@ typedef struct {
       uint32_t rs2       : 5;
       uint32_t ls        : 1;
       uint32_t res1      : 2;
-      uint32_t func      : 4;      
+      uint32_t func      : 4;
     } mldst;
     struct {
       uint32_t opcode    : 7;
