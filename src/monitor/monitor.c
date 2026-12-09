@@ -26,6 +26,9 @@
 #include <stdlib.h>
 #include <signal.h>
 #include <unistd.h>
+#ifdef CONFIG_RV_AME
+#include <ame/matrix-profile.h>
+#endif
 
 #ifndef CONFIG_SHARE
 void init_aligncheck();
@@ -124,6 +127,7 @@ static inline int parse_args(int argc, char *argv[]) {
     {"enable-libcheckpoint", no_argument, NULL, 19},
     {"semantic-cpt"       , required_argument, NULL,  18},
     {"checkpoint-on-nemutrap" , no_argument, NULL,  20},
+    {"matrix-tile-profile", required_argument, NULL,  22},
 
     // profiling
     {"simpoint-profile"   , no_argument      , NULL, 3},
@@ -181,6 +185,18 @@ static inline int parse_args(int argc, char *argv[]) {
 
       case 20:
         checkpoint_state = CheckpointOnNEMUTrap;
+        break;
+
+      case 22:
+#ifdef CONFIG_RV_AME
+        if (!matrix_tile_profile_select(optarg)) {
+          fprintf(stderr, "invalid matrix tile profile: %s (expected minimal or default)\n", optarg);
+          exit(EXIT_FAILURE);
+        }
+#else
+        fprintf(stderr, "--matrix-tile-profile requires CONFIG_RV_AME\n");
+        exit(EXIT_FAILURE);
+#endif
         break;
 
       case 'r':
@@ -304,6 +320,7 @@ static inline int parse_args(int argc, char *argv[]) {
         printf("\t--enable-libcheckpoint  Use this option to enable Libcheckpoint-supported ckpt.\n");
         printf("\t--semantic-cpt           Use this option to allow NEMU generate checkpoint from semantic-cpt profiling file\n");
         printf("\t--checkpoint-on-nemutrap Use this option to generate checkpoint after exec nemu_trap immediately\n");
+        printf("\t--matrix-tile-profile=P select target RTL geometry: minimal or default\n");
 //        printf("\t--map-cpt               map to this file as pmem, which can be treated as a checkpoint.\n"); //comming back soon
 
         printf("\t--flash-image=FLASH_IMAGE             image path of flash\n");
