@@ -10,6 +10,8 @@
 #ifdef CONFIG_RV_AME
 
 #include <cpu/cpu.h>
+#include <cpu/exec.h>
+#include "../local-include/intr.h"
 #include <string.h>
 #include <ame/matrix-profile.h>
 
@@ -65,6 +67,39 @@ void matrix_tile_profile_print(void) {
          (unsigned long)(matrix_tile_profile.rows * matrix_tile_profile.ab_row_bytes),
          (unsigned long)(matrix_tile_profile.rows * matrix_tile_profile.acc_row_bytes));
   fflush(stdout);
+}
+
+bool matrix_profile_check_region(struct Decode *s, const char *op,
+                                 const char *role, int mreg_id,
+                                 uint64_t rows, uint64_t row_bytes,
+                                 uint64_t element_bytes,
+                                 const char *matrix_kind) {
+  if (!matrix_tile_profile.enabled) return true;
+
+  uint64_t row_limit = matrix_tile_profile.rows;
+  uint64_t byte_limit = strcmp(matrix_kind, "acc") == 0
+                        ? matrix_tile_profile.acc_row_bytes
+                        : matrix_tile_profile.ab_row_bytes;
+  if (rows <= row_limit && row_bytes <= byte_limit) return true;
+
+  const char *reason = rows > row_limit ? "row_count" : "row_width";
+  uint64_t total_bytes = rows * row_bytes;
+  uint64_t total_limit = row_limit * byte_limit;
+
+  printf("[NEMU][MATRIX_CAPACITY] reject: profile=%s pc=" FMT_WORD
+         " insn=%08x op=%s role=%s matrix=%s mreg=%d rows=%lu row_bytes=%lu "
+         "total_bytes=%lu element_bytes=%lu limit_rows=%lu "
+         "limit_row_bytes=%lu limit_total_bytes=%lu reason=%s state=before_update\n",
+         matrix_tile_profile.name, s->pc, s->isa.instr.val, op, role,
+         matrix_kind, mreg_id, (unsigned long)rows,
+         (unsigned long)row_bytes, (unsigned long)total_bytes,
+         (unsigned long)element_bytes, (unsigned long)row_limit,
+         (unsigned long)byte_limit, (unsigned long)total_limit, reason);
+  fflush(stdout);
+  nemu_state.state = NEMU_ABORT;
+  nemu_state.halt_pc = s->pc;
+  nemu_state.halt_ret = -1;
+  longjmp_context(NEMU_EXEC_END);
 }
 
 #endif // CONFIG_RV_AME

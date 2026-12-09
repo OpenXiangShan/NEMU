@@ -25,6 +25,7 @@
 #include "cpu/exec.h"
 #include "mldst_impl.h"
 #include "mreg.h"
+#include <ame/matrix-profile.h>
 #include "../local-include/csr.h"
 #include "../local-include/intr.h"
 #include "../local-include/rtl.h"
@@ -33,6 +34,8 @@
 #include "ame/mstore_queue_wrapper.h"
 #endif // CONFIG_AME_MEM_ACCESS_CHECK
 #include "mcommon.h"
+#include "ame/raw-fp4.h"
+#include "ame/mstore.h"
 #include "ame/raw-fp4.h"
 #include "ame/mstore.h"
 
@@ -96,6 +99,15 @@ void check_size(Decode *s, uint64_t rmax_mreg, uint64_t cmax_mreg,
   if (!valid) {
     longjmp_exception(EX_II);
   }
+}
+
+static const char *matrix_mldst_op(bool store, bool transpose, char m_name) {
+  static const char *names[2][2][3] = {
+    {{"mla", "mlb", "mlc"}, {"mlat", "mlbt", "mlct"}},
+    {{"msa", "msb", "msc"}, {"msat", "msbt", "msct"}},
+  };
+  int idx = m_name == 'a' ? 0 : (m_name == 'b' ? 1 : 2);
+  return names[store ? 1 : 0][transpose ? 1 : 0][idx];
 }
 
 static bool validate_raw_fp4_access(mcfg_t cfg, uint64_t mreg_id,
@@ -218,6 +230,14 @@ void mld(Decode *s, bool is_trans, char m_name) {
       break;
   }
 
+  uint64_t reg_rows = rmax_mreg;
+  uint64_t reg_columns = cmax_mreg;
+  uint64_t reg_row_bytes = raw_fp4 ? raw_fp4_packed_bytes(reg_columns)
+                                   : reg_columns << dsize;
+  matrix_profile_check_region(s, matrix_mldst_op(false, is_trans, m_name),
+                              "dst", (int)td, reg_rows, reg_row_bytes,
+                              raw_fp4 ? 0 : (1u << dsize),
+                              m_name == 'c' ? "acc" : "ab");
   check_size(s, rmax_mreg, cmax_mreg, m_name, dsize, raw_fp4);
   exec_mld(s, reg_l(s->src1.reg), reg_l(s->src2.reg), td,
     (int)rmax_mreg, (int)cmax_mreg, dsize, is_trans, m_name, raw_fp4);
@@ -254,31 +274,59 @@ void mst(Decode *s, bool is_trans, char m_name) {
       break;
   }
 
+  uint64_t reg_rows = rmax_mreg;
+  uint64_t reg_columns = cmax_mreg;
+  uint64_t reg_row_bytes = raw_fp4 ? raw_fp4_packed_bytes(reg_columns)
+                                   : reg_columns << dsize;
+  matrix_profile_check_region(s, matrix_mldst_op(true, is_trans, m_name),
+                              "src", (int)ts3, reg_rows, reg_row_bytes,
+                              raw_fp4 ? 0 : (1u << dsize),
+                              m_name == 'c' ? "acc" : "ab");
   check_size(s, rmax_mreg, cmax_mreg, m_name, dsize, raw_fp4);
   exec_mst(s, reg_l(s->src1.reg), reg_l(s->src2.reg), ts3,
     (int)rmax_mreg, (int)cmax_mreg, dsize, is_trans, m_name, raw_fp4);
+}
+
+static void matrix_whole_geometry(char m_name, bool raw_fp4,
+                                  uint64_t *rows, uint64_t *row_bytes,
+                                  uint64_t *row_byte_stride, int dsize) {
+  if (matrix_tile_profile.enabled) {
+    *rows = matrix_tile_profile.rows;
+    *row_bytes = m_name == 'c' ? matrix_tile_profile.acc_row_bytes
+                               : matrix_tile_profile.ab_row_bytes;
+  } else {
+    *rows = ROWNUM;
+    *row_bytes = m_name == 'c' ? ARENUM8 : TRENUM8;
+  }
+  *row_byte_stride = *row_bytes;
+  if (raw_fp4) *row_bytes *= 2;
+  (void)dsize;
 }
 
 void mld_whole(Decode *s, char m_name) {
   uint64_t td = s->dest.reg;
   (void)validate_raw_fp4_access(cpu.mcfg[td], td, m_name);
   uint8_t dsize = m_name == 'c' ? 2 : 0;
-  uint64_t row_byte_stride = m_name == 'c' ? ARENUM8 : TRENUM8;
-
+  uint64_t rows, row_bytes, row_byte_stride;
+  matrix_whole_geometry(m_name, false, &rows, &row_bytes, &row_byte_stride, dsize);
+  matrix_profile_check_region(s, m_name == 'a' ? "mla.whole" : m_name == 'b' ? "mlb.whole" : "mlc.whole",
+                              "dst", (int)td, rows, row_bytes, 1u << dsize,
+                              m_name == 'c' ? "acc" : "ab");
   exec_mld(s, reg_l(s->src1.reg), row_byte_stride, td,
-    ROWNUM, m_name == 'c' ? ARENUM32 : TRENUM8,
-    dsize, false, m_name, false);
+    (int)rows, (int)(row_bytes >> dsize), dsize, false, m_name, false);
 }
 
 void mst_whole(Decode *s, char m_name) {
   uint64_t ts3 = s->dest.reg;
   (void)validate_raw_fp4_access(cpu.mcfg[ts3], ts3, m_name);
   uint8_t dsize = m_name == 'c' ? 2 : 0;
-  uint64_t row_byte_stride = m_name == 'c' ? ARENUM8 : TRENUM8;
-
+  uint64_t rows, row_bytes, row_byte_stride;
+  matrix_whole_geometry(m_name, false, &rows, &row_bytes, &row_byte_stride, dsize);
+  matrix_profile_check_region(s, m_name == 'a' ? "msa.whole" : m_name == 'b' ? "msb.whole" : "msc.whole",
+                              "src", (int)ts3, rows, row_bytes, 1u << dsize,
+                              m_name == 'c' ? "acc" : "ab");
   exec_mst(s, reg_l(s->src1.reg), row_byte_stride, ts3,
-    ROWNUM, m_name == 'c' ? ARENUM32 : TRENUM8,
-    dsize, false, m_name, false);
+    (int)rows, (int)(row_bytes >> dsize), dsize, false, m_name, false);
 }
 
 #endif // CONFIG_RV_AME

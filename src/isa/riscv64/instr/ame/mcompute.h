@@ -19,6 +19,7 @@
 
 #include "cpu/exec.h"
 #include "mreg.h"
+#include <ame/matrix-profile.h>
 #include "../local-include/csr.h"
 #include "../local-include/intr.h"
 #include "../local-include/rtl.h"
@@ -39,7 +40,6 @@
 def_EHelper(mmacc) {
   // Check MS
   require_matrix();
-  mp_set_dirty();
   uint64_t tile_m = mtilem->val;
   uint64_t tile_k = mtilek->val;
   uint64_t tile_n = mtilen->val;
@@ -56,6 +56,13 @@ def_EHelper(mmacc) {
   uint8_t dsize = get_size(dmcfg);
   uint8_t s1size = get_size(s1mcfg);
   uint8_t s2size = get_size(s2mcfg);
+  matrix_profile_check_region(s, "mmacc", "A", (int)ts1, tile_m,
+                              tile_k << s1size, 1u << s1size, "ab");
+  matrix_profile_check_region(s, "mmacc", "B", (int)ts2, tile_n,
+                              tile_k << s2size, 1u << s2size, "ab");
+  matrix_profile_check_region(s, "mmacc", "C", (int)td, tile_m,
+                              tile_n << dsize, 1u << dsize, "acc");
+  mp_set_dirty();
   // Check validity of tile size
   bool tilem_valid = tile_m <= ROWNUM;
   bool tilen_valid = tile_n <= ROWNUM &&
@@ -226,26 +233,23 @@ def_EHelper(mmacc) {
 }
 
 def_EHelper(mzero) {
+  uint64_t zero_rows = matrix_tile_profile.enabled ? matrix_tile_profile.rows : ROWNUM;
+  uint64_t zero_bytes = matrix_tile_profile.enabled
+                        ? (s->dest.reg >= 4 ? matrix_tile_profile.acc_row_bytes
+                                            : matrix_tile_profile.ab_row_bytes)
+                        : (s->dest.reg >= 4 ? ARENUM8 : TRENUM8);
+  (void)zero_rows;
+  (void)zero_bytes;
   mp_set_dirty();
 #ifndef CONFIG_SHARE_REF
-  if (s->dest.reg >= 4) {
-    for (int i = 0; i < ROWNUM; i++) {
-      for (int j = 0; j < ARENUM64; j++) {
-        set_mreg(s->dest.reg, i, j, 0, 3);
-      }
-    }
-  } else {
-    for (int i = 0; i < ROWNUM; i++) {
-      for (int j = 0; j < TRENUM64; j++) {
-        set_mreg(s->dest.reg, i, j, 0, 3);
-      }
+  for (uint64_t i = 0; i < zero_rows; i++) {
+    for (uint64_t j = 0; j < zero_bytes / 8; j++) {
+      set_mreg(s->dest.reg, i, j, 0, 3);
     }
   }
 #endif // CONFIG_SHARE_REF
 #ifdef CONFIG_AME_TILEREG_UB_CHECK
-  ame_matrix_region_mark_write(s->dest.reg, ROWNUM,
-                              s->dest.reg >= 4 ? ARENUM8 : TRENUM8,
-                              s->pc);
+  ame_matrix_region_mark_write(s->dest.reg, zero_rows, zero_bytes, s->pc);
 #endif // CONFIG_AME_TILEREG_UB_CHECK
 #ifdef CONFIG_DIFFTEST_AMU_CTRL
   amu_ctrl_queue_mzero_emplace(true, s->dest.reg);
