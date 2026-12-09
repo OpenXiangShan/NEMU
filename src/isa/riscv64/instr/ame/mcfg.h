@@ -104,62 +104,62 @@ def_EHelper(mgetcfg) {
 
 def_EHelper(msyncreset) {
   require_matrix();
-  int tok_i = (int)s->src2.imm;
-  if (tok_i < 0 || tok_i >= MSYNC) {
+  int sync_idx = (int)s->src2.imm;
+  if (sync_idx < 0 || sync_idx >= MSYNC) {
     longjmp_exception(EX_II);
   }
-  cpu.mtokr[tok_i] = 0;
+  cpu.msyncr[sync_idx] = 0;
 #ifdef CONFIG_SHARE_REF
-  msync_queue_emplace(0, tok_i);
+  msync_queue_emplace(0, sync_idx);
 #endif // CONFIG_SHARE_REF
   mp_set_dirty();
 }
 
 def_EHelper(mrelease) {
   require_matrix();
-  int tok_i = (int)s->src2.imm;
-  if (tok_i < 0 || tok_i >= MSYNC) {
+  int sync_idx = (int)s->src2.imm;
+  if (sync_idx < 0 || sync_idx >= MSYNC) {
     longjmp_exception(EX_II);
   }
 #ifndef CONFIG_SHARE
-  cpu.mtokr[tok_i]++;
+  cpu.msyncr[sync_idx]++;
 #endif
 #ifdef CONFIG_DIFFTEST_AMU_CTRL
-  amu_ctrl_queue_mrelease_emplace(tok_i);
+  amu_ctrl_queue_mrelease_emplace(sync_idx);
 #endif // CONFIG_DIFFTEST_AMU_CTRL
 #ifdef CONFIG_SHARE_CTRL
-  cutest_mrelease_emplace(tok_i);
+  cutest_mrelease_emplace(sync_idx);
 #endif // CONFIG_SHARE_CTRL
 #if !defined(CONFIG_SHARE) && defined(CONFIG_AME_MEM_ACCESS_CHECK)
-  mstore_queue_update_mrelease(tok_i, cpu.mtokr[tok_i]);
+  mstore_queue_update_mrelease(sync_idx, cpu.msyncr[sync_idx]);
 #endif // !CONFIG_SHARE && CONFIG_AME_MEM_ACCESS_CHECK
   mp_set_dirty();
 }
 
 def_EHelper(macquire) {
   require_matrix();
-  int tok_i = (int)s->src2.imm;
-  if (tok_i < 0 || tok_i >= MSYNC) {
+  int sync_idx = (int)s->src2.imm;
+  if (sync_idx < 0 || sync_idx >= MSYNC) {
     longjmp_exception(EX_II);
   }
   // Do nothing in NEMU.
 #ifndef CONFIG_SHARE
-  Assert(cpu.mtokr[tok_i] >= reg_l(s->src1.reg),
-    "Value(%ld) in msync register %d is not enough.", reg_l(s->src1.reg), tok_i);
+  Assert(cpu.msyncr[sync_idx] >= reg_l(s->src1.reg),
+    "Value(%ld) in msync register %d is not enough.", reg_l(s->src1.reg), sync_idx);
 #elif defined(CONFIG_SHARE_REF)
-  if (cpu.mtokr[tok_i] < reg_l(s->src1.reg)) {
-    Log("Value(%ld) in msync register %d is not enough.", reg_l(s->src1.reg), tok_i);
+  if (cpu.msyncr[sync_idx] < reg_l(s->src1.reg)) {
+    Log("Value(%ld) in msync register %d is not enough.", reg_l(s->src1.reg), sync_idx);
   }
 #else // controller mode
   nemu_state.state = NEMU_WAIT;
-  nemu_state.wait_r = tok_i;
+  nemu_state.wait_r = sync_idx;
   nemu_state.wait_val = reg_l(s->src1.reg);
 #endif
 #ifdef CONFIG_SHARE_REF
-  msync_queue_emplace(1, tok_i);
+  msync_queue_emplace(1, sync_idx);
 #endif // CONFIG_SHARE_REF
 #ifdef CONFIG_AME_MEM_ACCESS_CHECK
-  mstore_queue_update_acquire(tok_i, reg_l(s->src1.reg));
+  mstore_queue_update_acquire(sync_idx, reg_l(s->src1.reg));
 #endif // CONFIG_AME_MEM_ACCESS_CHECK
   mp_set_dirty();
 }

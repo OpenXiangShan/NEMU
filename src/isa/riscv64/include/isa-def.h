@@ -238,7 +238,7 @@ typedef struct {
     uint8_t  _8[ARENUM8];
   } macc[4][ROWNUM];
 
-  uint64_t mtokr[MSYNC];
+  uint64_t msyncr[MSYNC];
 #endif // CONFIG_RV_AME
 
 #ifdef CONFIG_RV_IMSIC

@@ -21,9 +21,9 @@ void mstore_queue_emplace(uint64_t base_addr, uint64_t stride,
                           uint32_t row, uint32_t column, uint32_t msew,
                           bool transpose);
 
-void mstore_queue_update_mrelease(uint8_t tok_i, uint64_t mtokr_value);
+void mstore_queue_update_mrelease(uint8_t msync_idx, uint64_t msync_value);
 
-void mstore_queue_update_acquire(uint8_t tok_i, uint64_t threshold);
+void mstore_queue_update_acquire(uint8_t sync_idx, uint64_t threshold);
 
 bool mstore_queue_check_addr_conflict(uint64_t addr, int len);
 

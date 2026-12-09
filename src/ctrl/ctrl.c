@@ -48,8 +48,8 @@ void ctrl_memcpy_init(paddr_t nemu_addr, void *dut_buf, size_t n, bool direction
 // ctrl_exec
 void ctrl_exec() {
   if (nemu_state.state == NEMU_WAIT) {
-    uint8_t tok_i = check_mtok_idx(nemu_state.wait_r);
-    if (cpu.mtokr[tok_i] >= nemu_state.wait_val) {
+    uint8_t sync_idx = check_msync_idx(nemu_state.wait_r);
+    if (cpu.msyncr[sync_idx] >= nemu_state.wait_val) {
       nemu_state.state = NEMU_RUNNING;
     }
   }
@@ -81,9 +81,9 @@ void ctrl_register_amu_callback(void (*callback)(amu_ctrl_event_t)) {
   amu_ctrl_callback_ = callback;
 }
 
-void ctrl_mtok_advance(uint8_t tok) {
-  uint8_t tok_i = check_mtok_idx(tok);
-  cpu.mtokr[tok_i]++;
+void ctrl_msync_advance(uint8_t sync) {
+  uint8_t sync_idx = check_msync_idx(sync);
+  cpu.msyncr[sync_idx]++;
 }
 
 #endif // CONFIG_SHARE_CTRL
