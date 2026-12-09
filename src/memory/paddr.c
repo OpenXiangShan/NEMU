@@ -242,10 +242,15 @@ void allocate_memory_with_mmap()
 
   pmem = mmap(NULL, MEMORY_SIZE, PROT_READ | PROT_WRITE,
       MAP_ANONYMOUS | MAP_PRIVATE | MAP_NORESERVE, -1, 0);
-  if (!pmem) {
+  if (pmem == MAP_FAILED) {
     perror("mmap allocation failed");
     assert(0);
   }
+#ifdef MADV_HUGEPAGE
+  if (madvise(pmem, MEMORY_SIZE, MADV_HUGEPAGE) != 0) {
+    perror("REF RAM MADV_HUGEPAGE");
+  }
+#endif
 #ifdef CONFIG_CUSTOM_TENSOR
   uram = pmem + MEMORY_SIZE - URAM_SIZE;
 #endif
