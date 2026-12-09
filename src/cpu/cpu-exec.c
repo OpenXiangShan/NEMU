@@ -1060,6 +1060,12 @@ void cpu_exec(uint64_t n) {
     }
 #endif
 
+#if defined(CONFIG_RV_AME) && !defined(CONFIG_SHARE)
+    if (cause == NEMU_EXEC_WAIT_MACQUIRE) {
+      cpu.pc = prev_s->pc;
+    }
+#endif
+
     Loge("Longjmp happened. total insts: %'lu, cpu_exec remain: %'li", get_abs_instr_count(), n_remain_total);
   }
 
@@ -1126,6 +1132,17 @@ void cpu_exec(uint64_t n) {
     } else {
       // Check interrupt
       word_t intr = MUXDEF(CONFIG_CLINT_LOCAL_TIMER_INTERRUPT, isa_query_intr(), INTR_EMPTY);
+#if defined(CONFIG_RV_AME) && !defined(CONFIG_SHARE)
+      if (cause == NEMU_EXEC_WAIT_MACQUIRE) {
+        // Only guest code can advance the standalone sync register. Wait for
+        // an interrupt so its handler can run and mret can retry macquire.
+        if (intr == INTR_EMPTY) {
+          usleep(1000);
+          continue;
+        }
+        cause = 0;
+      }
+#endif
       if (intr != INTR_EMPTY) {
         Loge("NEMU raise intr");
         cpu.pc = raise_intr(intr, cpu.pc);

@@ -142,10 +142,10 @@ def_EHelper(macquire) {
   if (tok_i < 0 || tok_i >= MSYNC) {
     longjmp_exception(EX_II);
   }
-  // Do nothing in NEMU.
 #ifndef CONFIG_SHARE
-  Assert(cpu.mtokr[tok_i] >= reg_l(s->src1.reg),
-    "Value(%ld) in msync register %d is not enough.", reg_l(s->src1.reg), tok_i);
+  if (cpu.mtokr[tok_i] < reg_l(s->src1.reg)) {
+    longjmp_context(NEMU_EXEC_WAIT_MACQUIRE);
+  }
 #elif defined(CONFIG_SHARE_REF)
   if (cpu.mtokr[tok_i] < reg_l(s->src1.reg)) {
     Log("Value(%ld) in msync register %d is not enough.", reg_l(s->src1.reg), tok_i);

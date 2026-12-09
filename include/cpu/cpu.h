@@ -27,7 +27,8 @@ enum {
   NEMU_EXEC_RUNNING = 0, // unused by longjmp()
   NEMU_EXEC_END,
   NEMU_EXEC_AGAIN,
-  NEMU_EXEC_EXCEPTION
+  NEMU_EXEC_EXCEPTION,
+  NEMU_EXEC_WAIT_MACQUIRE
 };
 
 uint64_t get_abs_instr_count();
