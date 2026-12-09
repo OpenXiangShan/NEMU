@@ -64,28 +64,28 @@ void mstore_queue_emplace(uint64_t base_vaddr, uint64_t stride,
   mstore_queue_push(mstore_info);
 }
 
-void mstore_queue_update_mrelease(uint8_t tok_i, uint64_t mtokr_value) {
-  assert(tok_i < MSYNC);
+void mstore_queue_update_mrelease(uint8_t msync_idx, uint64_t msync_value) {
+  assert(msync_idx < MSYNC);
   if (cpp_mstore_queue.empty()) {
     return;
   }
 
   // Traverse from back to front using reverse iterator
   for (auto it = cpp_mstore_queue.rbegin(); it != cpp_mstore_queue.rend(); ++it) {
-    if (!it->valid[tok_i]) {
-      it->mrelease[tok_i] = mtokr_value;
-      it->valid[tok_i] = true;
+    if (!it->valid[msync_idx]) {
+      it->mrelease[msync_idx] = msync_value;
+      it->valid[msync_idx] = true;
     } else {
       break;
     }
   }
 }
 
-void mstore_queue_update_acquire(uint8_t tok_i, uint64_t threshold) {
-  assert(tok_i < MSYNC);
+void mstore_queue_update_acquire(uint8_t sync_idx, uint64_t threshold) {
+  assert(sync_idx < MSYNC);
   // Traverse from front to back, pop items that satisfy the condition
   while (!cpp_mstore_queue.empty()) {
-    if (cpp_mstore_queue.front().valid[tok_i] && cpp_mstore_queue.front().mrelease[tok_i] <= threshold) {
+    if (cpp_mstore_queue.front().valid[sync_idx] && cpp_mstore_queue.front().mrelease[sync_idx] <= threshold) {
       cpp_mstore_queue.pop_front();
     } else {
       break;

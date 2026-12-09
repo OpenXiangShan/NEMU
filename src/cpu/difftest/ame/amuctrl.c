@@ -156,10 +156,10 @@ static void exec_amu_load_store(void *amu_ctrl) {
 }
 
 static void exec_amu_release(void *amu_ctrl) {
-  uint8_t msyncRd = check_mtok_idx(((amu_ctrl_event_t *)amu_ctrl)->mtilem);
-  cpu.mtokr[msyncRd]++;
+  uint8_t msyncRd = check_msync_idx(((amu_ctrl_event_t *)amu_ctrl)->mtilem);
+  cpu.msyncr[msyncRd]++;
 #ifdef CONFIG_AME_MEM_ACCESS_CHECK
-  mstore_queue_update_mrelease(msyncRd, cpu.mtokr[msyncRd]);
+  mstore_queue_update_mrelease(msyncRd, cpu.msyncr[msyncRd]);
 #endif // CONFIG_AME_MEM_ACCESS_CHECK
 }
 

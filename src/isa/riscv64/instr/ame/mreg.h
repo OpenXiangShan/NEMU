@@ -133,7 +133,7 @@ static inline uint64_t check_macc_idx(uint64_t idx, uint64_t elen) {
   return idx;
 }
 
-static inline int check_mtok_idx(int idx) {
+static inline int check_msync_idx(int idx) {
   assert(idx >= 0 && idx < MSYNC);
   return idx;
 }
