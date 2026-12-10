@@ -568,7 +568,9 @@ static void pmem_restore_store_log_entry(store_log_t log) {
     return;
   }
 #endif // CONFIG_RV_AME
-  pmem_write(log.addr, 8, log.orig_data, 0);
+  // Write RAM directly instead of pmem_write() so Replay rollback does not
+  // push synthetic stores into store_commit_queue.
+  host_write(guest_to_host(log.addr), 8, log.orig_data);
 }
 
 #ifdef CONFIG_LIGHTQS
