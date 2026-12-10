@@ -9,10 +9,10 @@
 
 enum { MSEW_FP4 = 7 };
 
-static inline size_t matrix_row_bytes(size_t columns, int msew) {
-  if (msew == MSEW_FP4) return (columns + 1) / 2;
-  return columns << msew;
-}
+/* This header is expanded inside execute(); keep the helper as a macro
+ * instead of defining a block-scope function, which is invalid in C. */
+#define matrix_row_bytes(columns, msew) \
+  ((msew) == MSEW_FP4 ? (((columns) + 1) / 2) : ((columns) << (msew)))
 
 typedef struct {
   uint64_t base_vaddr;

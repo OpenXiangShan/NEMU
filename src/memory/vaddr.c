@@ -29,6 +29,9 @@
 #include <memory/host-tlb.h>
 #include <cpu/decode.h>
 #include <cpu/cpu.h>
+#ifdef CONFIG_AME_MEM_ACCESS_CHECK
+#include <ame/svstore_queue_wrapper.h>
+#endif // CONFIG_AME_MEM_ACCESS_CHECK
 
 void isa_mmio_misalign_data_addr_check(paddr_t paddr, vaddr_t vaddr, int len, int type, int is_cross_page);
 
@@ -509,6 +512,22 @@ static void matrix_page_check_execute_read(
   const int row_mem = transpose ? column : row;
   const int column_mem = transpose ? row : column;
   size_t cursor = 0;
+
+#ifdef CONFIG_AME_MEM_ACCESS_CHECK
+  // This path bypasses paddr_read_matrix(), so preserve its conflict check
+  // using the translated physical segment ranges.
+  for (size_t i = 0; i < check->nr_segments; ++i) {
+    const matrix_page_segment_t *segment = &check->segments[i];
+    if (segment->host == NULL) continue;
+    vaddr_t segment_va = base + (vaddr_t)segment->memory_row * stride +
+                         segment->row_offset;
+    if (svstore_queue_check_matrix_addr_conflict(
+            segment->paddr, 0, 1, (int)segment->len, 0, false, s->pc,
+            segment_va)) {
+      break;
+    }
+  }
+#endif // CONFIG_AME_MEM_ACCESS_CHECK
 
   for (int r = 0; r < row_mem; r++) {
     for (int c = 0; c < column_mem; c++) {
