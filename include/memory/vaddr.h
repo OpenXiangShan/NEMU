@@ -19,8 +19,11 @@
 #include <common.h>
 
 struct Decode;
+
 #ifdef CONFIG_RV_AME
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
 #define MATRIX_PAGE_CHECK_MAX_SEGMENTS 512
+
 typedef struct {
   paddr_t paddr;
   size_t len;
@@ -46,7 +49,8 @@ bool matrix_page_check_preflight(struct Decode *s, vaddr_t base, vaddr_t stride,
                                  char m_name, int mreg_id, bool transpose,
                                  int element_width, bool packed_fp4,
                                  matrix_page_check_t *check);
-#endif
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
+#endif // CONFIG_RV_AME
 
 word_t vaddr_ifetch(vaddr_t addr, int len);
 word_t vaddr_read(struct Decode *s, vaddr_t addr, int len, int mmu_mode);

@@ -29,6 +29,33 @@
 
 #if defined(CONFIG_RV_AME)
 
+static paddr_t raw_fp4_paddrs[RAW_FP4_TILE_BYTES];
+
+static bool raw_fp4_add_offset(vaddr_t base, uint64_t offset, vaddr_t *address) {
+  uint64_t max_vaddr = (uint64_t)~(vaddr_t)0;
+  if (offset > max_vaddr - (uint64_t)base) {
+    return false;
+  }
+  *address = base + (vaddr_t)offset;
+  return true;
+}
+
+static bool raw_fp4_byte_vaddr(vaddr_t base, vaddr_t stride, int memory_row,
+                               size_t byte_index, vaddr_t *address) {
+  uint64_t row = (uint64_t)memory_row;
+  uint64_t row_offset;
+
+  if (row != 0 && (uint64_t)stride > UINT64_MAX / row) {
+    return false;
+  }
+  row_offset = row * (uint64_t)stride;
+  if ((uint64_t)byte_index > UINT64_MAX - row_offset) {
+    return false;
+  }
+  return raw_fp4_add_offset(base, row_offset + (uint64_t)byte_index, address);
+}
+
+// Both matrix issue and standalone byte preflight translate a byte-sized access.
 static bool translate_byte(vaddr_t address, int type, paddr_t *paddr) {
   if (isa_mmu_check(address, 1, type) == MMU_DIRECT) {
     *paddr = address;
@@ -37,6 +64,37 @@ static bool translate_byte(vaddr_t address, int type, paddr_t *paddr) {
   paddr_t page_base = isa_mmu_translate(address, 1, type);
   if ((page_base & PAGE_MASK) != MEM_RET_OK) return false;
   *paddr = page_base | (address & PAGE_MASK);
+  return true;
+}
+
+static bool raw_fp4_translate_byte(vaddr_t address, int type, paddr_t *paddr) {
+  address = get_effective_address(address, type);
+  if (!translate_byte(address, type, paddr)) return false;
+  if (!check_paddr(*paddr, 1, type, type, cpu.mode, address)) {
+    return false;
+  }
+  if (!in_pmem(*paddr)) {
+    longjmp_exception(EX_II);
+  }
+  return true;
+}
+
+static bool raw_fp4_preflight(vaddr_t base, vaddr_t stride, int memory_rows,
+                              size_t row_bytes, int type) {
+  size_t byte_count = 0;
+
+  for (int memory_row = 0; memory_row < memory_rows; memory_row++) {
+    for (size_t byte_index = 0; byte_index < row_bytes; byte_index++) {
+      vaddr_t address;
+      if (!raw_fp4_byte_vaddr(base, stride, memory_row, byte_index, &address)) {
+        longjmp_exception(EX_II);
+      }
+      if (!raw_fp4_translate_byte(address, type, &raw_fp4_paddrs[byte_count])) {
+        return false;
+      }
+      byte_count++;
+    }
+  }
   return true;
 }
 
@@ -61,8 +119,7 @@ void raw_fp4_transfer_matrix(uint8_t *base, uint64_t stride, int rows, int colum
   int memory_columns = raw_fp4_memory_columns(rows, columns, transpose);
   for (int r = 0; r < memory_rows; ++r) {
     for (int c = 0; c < memory_columns; c += 2) {
-      raw_fp4_transfer_byte(base + r * stride + c / 2, r, c, memory_columns,
-                            transpose, store, reg);
+      raw_fp4_transfer_byte(base + r * stride + c / 2, r, c, memory_columns, transpose, store, reg);
     }
   }
 }
@@ -113,68 +170,35 @@ bool raw_fp4_matrix_access(struct Decode *s, vaddr_t base, vaddr_t stride, int r
     longjmp_exception(EX_II);
   }
 
-  int type = store ? MEM_TYPE_MATRIX_WRITE : MEM_TYPE_MATRIX_READ;
-  vaddr_t effective_base = get_effective_address(base, type);
-  if (matrix_page_check_enabled) {
-    printf("[NEMU][MATRIX_FP4] direction=%s logical_rows=%d logical_columns=%d "
-           "transpose=%d packed_row_bytes=%lu actual_bytes=%lu\n",
-           store ? "store" : "load", row, column, transpose,
-           (unsigned long)row_bytes, (unsigned long)transfer_bytes);
-    fflush(stdout);
-  }
-
-  matrix_page_check_t check;
-  if (!matrix_page_check_preflight(s, effective_base, stride, memory_rows,
-                                   row_bytes, type, m_name, mreg_id, transpose,
-                                   1, true, &check)) {
+  int type = store ? MEM_TYPE_WRITE : MEM_TYPE_READ;
+  if (!raw_fp4_preflight(base, stride, memory_rows, row_bytes, type)) {
     return false;
   }
 
 #ifdef CONFIG_AME_MEM_ACCESS_CHECK
   if (!store) {
-    for (size_t i = 0; i < check.nr_segments; ++i) {
-      const matrix_page_segment_t *segment = &check.segments[i];
-      for (size_t byte = 0; byte < segment->len; ++byte) {
-        size_t row_offset = segment->row_offset + byte;
-        vaddr_t vaddr = effective_base + (vaddr_t)segment->memory_row * stride + row_offset;
-        if (svstore_queue_check_matrix_addr_conflict(
-                segment->paddr + byte, 0, 1, 1, 0, false, s->pc, vaddr)) {
-          break;
-        }
+    for (size_t i = 0; i < transfer_bytes; ++i) {
+      vaddr_t vaddr = base + (i / row_bytes) * stride + i % row_bytes;
+      if (svstore_queue_check_matrix_addr_conflict(
+              raw_fp4_paddrs[i], 0, 1, 1, 0, false, s->pc, vaddr)) {
+        break;
       }
     }
   }
 #endif
 
-  for (size_t i = 0; i < check.nr_segments; ++i) {
-    const matrix_page_segment_t *segment = &check.segments[i];
-    for (size_t byte = 0; byte < segment->len; ++byte) {
-      size_t row_offset = segment->row_offset + byte;
-      int memory_column = (int)(row_offset << 1);
-      paddr_t paddr = segment->paddr + byte;
-      vaddr_t vaddr = effective_base +
-                      (vaddr_t)segment->memory_row * stride + row_offset;
-      uint8_t packed;
+  size_t byte_count = 0;
+  for (int memory_row = 0; memory_row < memory_rows; memory_row++) {
+    for (size_t byte_index = 0; byte_index < row_bytes; byte_index++, byte_count++) {
+      int memory_column = (int)(byte_index << 1);
+      uint8_t *host_byte = guest_to_host(raw_fp4_paddrs[byte_count]);
 
-      if (store) {
-        int columns_remaining = memory_columns - memory_column;
-        packed = 0;
-        if (columns_remaining < 2) {
-          packed = in_pmem(paddr)
-                     ? *guest_to_host(paddr)
-                     : (uint8_t)paddr_read(paddr, 1, MEM_TYPE_MATRIX_WRITE,
-                                           MEM_TYPE_MATRIX_WRITE, cpu.mode,
-                                           vaddr);
-        }
-        raw_fp4_transfer_byte(&packed, segment->memory_row, memory_column,
-                              memory_columns, transpose, true, mreg_id);
-        paddr_write(paddr, 1, packed, cpu.mode, vaddr);
-      } else {
-        packed = paddr_read(paddr, 1, MEM_TYPE_MATRIX_READ,
-                            MEM_TYPE_MATRIX_READ, cpu.mode, vaddr);
-        raw_fp4_transfer_byte(&packed, segment->memory_row, memory_column,
-                              memory_columns, transpose, false, mreg_id);
-      }
+#ifdef CONFIG_MEMORY_REGION_ANALYSIS
+      analysis_memory_commit(raw_fp4_paddrs[byte_count]);
+#endif
+
+      raw_fp4_transfer_byte(host_byte, memory_row, memory_column, memory_columns,
+                            transpose, store, mreg_id);
     }
   }
   return true;

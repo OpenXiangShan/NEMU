@@ -196,6 +196,14 @@ config AME_MLDST_VECTORIZE
   help
     Enable optimized row copies and transposed matrix load/store operations.
     Unsupported cases use the scalar implementation.
+
+config AME_MATRIX_PAGE_CHECK
+  depends on RV_AME
+  bool "Enable exhaustive AME matrix page checks"
+  default n
+  help
+    Preflight every matrix load/store segment before changing register or memory
+    state. Disable this for the upstream matrix execution path.
 endmenu
 
 menu "Testing and Debugging"

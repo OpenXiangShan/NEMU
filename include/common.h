@@ -46,7 +46,6 @@ struct DynamicConfig {
   bool enable_store_log;
 };
 extern struct DynamicConfig dynamic_config;
-extern bool matrix_page_check_enabled;
 void update_dynamic_config(void* config);
 
 #include <debug.h>

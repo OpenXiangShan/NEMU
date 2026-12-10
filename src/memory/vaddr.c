@@ -29,9 +29,6 @@
 #include <memory/host-tlb.h>
 #include <cpu/decode.h>
 #include <cpu/cpu.h>
-#ifdef CONFIG_RV_AME
-#include "../isa/riscv64/instr/ame/mreg.h"
-#endif
 
 void isa_mmio_misalign_data_addr_check(paddr_t paddr, vaddr_t vaddr, int len, int type, int is_cross_page);
 
@@ -285,6 +282,7 @@ static inline word_t vaddr_read_internal(void *s, vaddr_t addr, int len, int tra
 }
 
 #ifdef CONFIG_RV_AME
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
 static bool matrix_page_check_is_page_fault(int cause) {
   return cause == EX_LPF || cause == EX_SPF ||
          cause == EX_LGPF || cause == EX_SGPF;
@@ -328,17 +326,34 @@ static __attribute__((noinline, noreturn)) void matrix_page_check_abort(
   longjmp_context(NEMU_EXEC_END);
 }
 
-static __attribute__((noreturn)) void matrix_page_check_reraise_or_abort(
+static __attribute__((noreturn)) void matrix_page_check_raise(
     struct Decode *s, vaddr_t va, int cause, int type, char m_name,
     int mreg_id, bool transpose, int memory_row, size_t row_offset,
     int element_width, bool packed_fp4, int memory_rows, size_t row_bytes,
     const matrix_page_check_t *check) {
-  if (matrix_page_check_enabled && matrix_page_check_is_page_fault(cause)) {
+  if (matrix_page_check_is_page_fault(cause)) {
     matrix_page_check_abort(s, va, cause, type, m_name, mreg_id, transpose,
                             memory_row, row_offset, element_width, packed_fp4,
                             memory_rows, row_bytes, check);
   }
   longjmp_exception(cause);
+}
+
+static bool matrix_page_check_address(vaddr_t base, vaddr_t stride,
+                                      int memory_row, size_t row_offset,
+                                      vaddr_t *address) {
+  uint64_t row = (uint64_t)memory_row;
+  uint64_t offset;
+  if (row != 0 && (uint64_t)stride > UINT64_MAX / row) {
+    return false;
+  }
+  offset = row * (uint64_t)stride;
+  if ((uint64_t)row_offset > UINT64_MAX - offset ||
+      offset + (uint64_t)row_offset > UINT64_MAX - (uint64_t)base) {
+    return false;
+  }
+  *address = base + (vaddr_t)(offset + (uint64_t)row_offset);
+  return true;
 }
 
 static paddr_t matrix_page_check_translate_page(
@@ -374,10 +389,9 @@ static paddr_t matrix_page_check_translate_page(
       if (cause == 0) {
         cause = matrix_page_check_is_write(type) ? EX_SPF : EX_LPF;
       }
-      matrix_page_check_reraise_or_abort(s, fault_va, cause, type, m_name,
-                                         mreg_id, transpose, memory_row,
-                                         row_offset, element_width, packed_fp4,
-                                         memory_rows, row_bytes, check);
+      matrix_page_check_raise(s, fault_va, cause, type, m_name, mreg_id,
+                              transpose, memory_row, row_offset, element_width,
+                              packed_fp4, memory_rows, row_bytes, check);
     }
   }
 
@@ -408,15 +422,18 @@ bool matrix_page_check_preflight(struct Decode *s, vaddr_t base, vaddr_t stride,
   }
   check->mmu_mode = mmu_mode;
   if (!checked) {
-    matrix_page_check_reraise_or_abort(s, base, cause, type, m_name, mreg_id,
-                                       transpose, 0, 0, element_width,
-                                       packed_fp4, memory_rows, row_bytes, check);
+    matrix_page_check_raise(s, base, cause, type, m_name, mreg_id, transpose,
+                            0, 0, element_width, packed_fp4, memory_rows,
+                            row_bytes, check);
   }
 
   for (int memory_row = 0; memory_row < memory_rows; memory_row++) {
-    vaddr_t row_base = base + (vaddr_t)memory_row * stride;
     for (size_t row_offset = 0; row_offset < row_bytes;) {
-      vaddr_t va = row_base + (vaddr_t)row_offset;
+      vaddr_t va;
+      if (!matrix_page_check_address(base, stride, memory_row, row_offset,
+                                     &va)) {
+        longjmp_exception(EX_II);
+      }
       vaddr_t page_va = va & ~(vaddr_t)PAGE_MASK;
       size_t remaining_in_page = PAGE_SIZE - (size_t)(va & PAGE_MASK);
       size_t remaining_in_row = row_bytes - row_offset;
@@ -439,14 +456,15 @@ bool matrix_page_check_preflight(struct Decode *s, vaddr_t base, vaddr_t stride,
         pop_context();
       }
       if (check_cause != 0) {
-        matrix_page_check_reraise_or_abort(
-            s, va, check_cause, type, m_name, mreg_id, transpose, memory_row,
-            row_offset, element_width, packed_fp4, memory_rows, row_bytes,
-            check);
+        matrix_page_check_raise(s, va, check_cause, type, m_name, mreg_id,
+                                transpose, memory_row, row_offset,
+                                element_width, packed_fp4, memory_rows,
+                                row_bytes, check);
       }
       if (!paddr_ok) {
-        int access_cause = matrix_page_check_is_write(type) ? EX_SAF : EX_LAF;
-        longjmp_exception(access_cause);
+        cpu.trapInfo.tval = va;
+        cpu.amo = false;
+        longjmp_exception(matrix_page_check_is_write(type) ? EX_SAF : EX_LAF);
       }
 
       assert(check->nr_segments < MATRIX_PAGE_CHECK_MAX_SEGMENTS);
@@ -492,10 +510,13 @@ static void matrix_page_check_execute_read(
   size_t cursor = 0;
 
   for (int r = 0; r < row_mem; r++) {
-    vaddr_t row_base = base + (vaddr_t)r * stride;
     for (int c = 0; c < column_mem; c++) {
       size_t row_offset = (size_t)c * width;
-      vaddr_t element_va = row_base + row_offset;
+      vaddr_t element_va;
+      if (!matrix_page_check_address(base, stride, r, row_offset,
+                                     &element_va)) {
+        longjmp_exception(EX_II);
+      }
       word_t value = 0;
       const matrix_page_segment_t *segment =
           matrix_page_check_find_segment(check, &cursor, r, row_offset, width);
@@ -535,10 +556,13 @@ static void matrix_page_check_execute_write(
   size_t cursor = 0;
 
   for (int r = 0; r < row_mem; r++) {
-    vaddr_t row_base = base + (vaddr_t)r * stride;
     for (int c = 0; c < column_mem; c++) {
       size_t row_offset = (size_t)c * width;
-      vaddr_t element_va = row_base + row_offset;
+      vaddr_t element_va;
+      if (!matrix_page_check_address(base, stride, r, row_offset,
+                                     &element_va)) {
+        longjmp_exception(EX_II);
+      }
       int register_row = transpose ? c : r;
       int register_column = transpose ? r : c;
       word_t value;
@@ -563,24 +587,22 @@ static void matrix_page_check_execute_write(
   (void)s;
   (void)m_name;
 }
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
 
 static inline void vaddr_read_matrix_internal(struct Decode *s, vaddr_t base, vaddr_t stride,
                                                int row, int column, int msew, bool transpose,
                                                int mmu_mode, char m_name , int mreg_id) {
   assert(mmu_mode == MMU_TRANSLATE);
-  if (matrix_page_check_enabled) {
-    matrix_page_check_t check;
-    if (!matrix_page_check_preflight(s, base, stride, transpose ? column : row,
-                                     (size_t)(transpose ? row : column) << msew,
-                                     MEM_TYPE_MATRIX_READ, m_name, mreg_id,
-                                     transpose, 1 << msew, false, &check)) {
-      return;
-    }
-    matrix_page_check_execute_read(s, base, stride, row, column, msew, transpose,
-                                   m_name, mreg_id, &check);
-    return;
-  }
-
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+  matrix_page_check_t check;
+  matrix_page_check_preflight(s, base, stride, transpose ? column : row,
+                              (size_t)(transpose ? row : column) << msew,
+                              MEM_TYPE_MATRIX_READ, m_name, mreg_id,
+                              transpose, 1 << msew, false, &check);
+  matrix_page_check_execute_read(s, base, stride, row, column, msew, transpose,
+                                 m_name, mreg_id, &check);
+  return;
+#endif
   if (mmu_mode == MMU_TRANSLATE) {
     Logm("Checking mmu when MMU_DYN");
     mmu_mode = isa_mmu_check(base, 1 << msew, MEM_TYPE_MATRIX_READ);
@@ -684,25 +706,21 @@ void vaddr_write_matrix(struct Decode *s, vaddr_t base, vaddr_t stride,
                         int row, int column, int msew, bool transpose, int mmu_mode,
                         char m_name, int mreg_id) {
   assert(mmu_mode == MMU_TRANSLATE);
-  if (matrix_page_check_enabled) {
-    matrix_page_check_t check;
-    if (!matrix_page_check_preflight(s, base, stride, transpose ? column : row,
-                                     (size_t)(transpose ? row : column) << msew,
-                                     MEM_TYPE_MATRIX_WRITE, m_name, mreg_id,
-                                     transpose, 1 << msew, false, &check)) {
-      return;
-    }
-    matrix_page_check_execute_write(s, base, stride, row, column, msew,
-                                    transpose, m_name, mreg_id, &check);
-    return;
-  }
-
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+  matrix_page_check_t check;
+  matrix_page_check_preflight(s, base, stride, transpose ? column : row,
+                              (size_t)(transpose ? row : column) << msew,
+                              MEM_TYPE_MATRIX_WRITE, m_name, mreg_id,
+                              transpose, 1 << msew, false, &check);
+  matrix_page_check_execute_write(s, base, stride, row, column, msew,
+                                  transpose, m_name, mreg_id, &check);
+  return;
+#endif
   if (mmu_mode == MMU_TRANSLATE) {
-    mmu_mode = isa_mmu_check(base, 1 << msew, MEM_TYPE_MATRIX_WRITE);
+    mmu_mode = isa_mmu_check(base, msew, MEM_TYPE_WRITE);
   }
   if (mmu_mode == MMU_DIRECT) {
-    paddr_write_matrix(base, stride, row, column, msew, transpose, cpu.mode,
-                       base, m_name, mreg_id);
+    paddr_write_matrix(base, stride, row, column, msew, transpose, cpu.mode, base, m_name, mreg_id);
   } else {
     MUXDEF(ENABLE_HOSTTLB, hosttlb_write_matrix, vaddr_mmu_write_matrix) (s, base, stride,
       row, column, msew, transpose, m_name, mreg_id);
