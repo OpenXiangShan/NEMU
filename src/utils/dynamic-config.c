@@ -16,6 +16,7 @@
 #include <common.h>
 
 struct DynamicConfig dynamic_config = {};
+bool matrix_page_check_enabled = false;
 void update_dynamic_config(void* config) {
   memcpy((void*)&dynamic_config, config, sizeof(struct DynamicConfig));
   // printf("NEMU dynamic_config update\n");
