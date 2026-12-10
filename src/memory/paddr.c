@@ -24,6 +24,7 @@
 #include <ame/mstore.h>
 #include <ame/raw-fp4.h>
 #endif
+#include <memory/cmo_write_watch.h>
 #include <memory/paddr.h>
 #include <memory/store_queue_wrapper.h>
 #include <memory/store_log_hash.h>
@@ -704,6 +705,16 @@ static void pmem_record_matrix_store(paddr_t base, paddr_t stride,
 void pmem_write_matrix(paddr_t base, paddr_t stride,
                        int row, int column, int msew, bool transpose,
                        char m_name, int mreg_id) {
+#ifdef CMO_WRITE_WATCH
+  if (unlikely(cmo_write_watch_filter != 0) && row > 0 && column > 0) {
+    const size_t rows = transpose ? column : row;
+    const size_t columns = transpose ? row : column;
+    const size_t row_bytes = matrix_row_bytes(columns, msew);
+    for (size_t r = 0; r < rows; ++r) {
+      cmo_write_watch_record(base + (paddr_t)r * stride, row_bytes);
+    }
+  }
+#endif
 #ifdef CONFIG_STORE_LOG
   pmem_record_matrix_store(base, stride, row, column, msew, transpose);
 #endif // CONFIG_STORE_LOG
@@ -750,6 +761,9 @@ void paddr_write(paddr_t addr, int len, word_t data, int mode, vaddr_t vaddr) {
   }
 
   if (likely(in_pmem(addr))) {
+#ifdef CMO_WRITE_WATCH
+    cmo_write_watch_maybe_record(addr, len);
+#endif
 #ifdef CONFIG_SHARE
 #if defined(CONFIG_STORE_LOG) || defined(CONFIG_STORE_LOG_HASH)
     pmem_record_store_effect(addr, len, data);
