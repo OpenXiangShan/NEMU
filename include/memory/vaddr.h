@@ -26,6 +26,7 @@ struct Decode;
 
 typedef struct {
   paddr_t paddr;
+  uint8_t *host;
   size_t len;
   int memory_row;
   size_t row_offset;

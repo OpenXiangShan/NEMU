@@ -470,6 +470,7 @@ bool matrix_page_check_preflight(struct Decode *s, vaddr_t base, vaddr_t stride,
       assert(check->nr_segments < MATRIX_PAGE_CHECK_MAX_SEGMENTS);
       matrix_page_segment_t *segment = &check->segments[check->nr_segments++];
       segment->paddr = paddr;
+      segment->host = in_pmem(paddr) ? guest_to_host(paddr) : NULL;
       segment->len = len;
       segment->memory_row = memory_row;
       segment->row_offset = row_offset;
