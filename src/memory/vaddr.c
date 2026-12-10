@@ -29,6 +29,9 @@
 #include <memory/host-tlb.h>
 #include <cpu/decode.h>
 #include <cpu/cpu.h>
+#ifdef CONFIG_AME_MEM_ACCESS_CHECK
+#include <ame/svstore_queue_wrapper.h>
+#endif // CONFIG_AME_MEM_ACCESS_CHECK
 
 void isa_mmio_misalign_data_addr_check(paddr_t paddr, vaddr_t vaddr, int len, int type, int is_cross_page);
 
@@ -500,9 +503,29 @@ static const matrix_page_segment_t *matrix_page_check_find_segment(
   return NULL;
 }
 
+#ifdef CONFIG_AME_MEM_ACCESS_CHECK
+static void matrix_page_check_validate_store_conflicts(
+    struct Decode *s, vaddr_t base, vaddr_t stride,
+    const matrix_page_check_t *check) {
+  // This path bypasses paddr_read_matrix(), so preserve its conflict check
+  // using the translated physical segment ranges.
+  for (size_t i = 0; i < check->nr_segments; ++i) {
+    const matrix_page_segment_t *segment = &check->segments[i];
+    if (!in_pmem(segment->paddr)) continue;
+    vaddr_t segment_va = base + (vaddr_t)segment->memory_row * stride +
+                         segment->row_offset;
+    if (svstore_queue_check_matrix_addr_conflict(
+            segment->paddr, 0, 1, (int)segment->len, 0, false, s->pc,
+            segment_va)) {
+      break;
+    }
+  }
+}
+#endif // CONFIG_AME_MEM_ACCESS_CHECK
+
 static void matrix_page_check_execute_read(
-    struct Decode *s, vaddr_t base, vaddr_t stride, int row, int column,
-    int msew, bool transpose, char m_name, int mreg_id,
+    vaddr_t base, vaddr_t stride, int row, int column,
+    int msew, bool transpose, int mreg_id,
     const matrix_page_check_t *check) {
   const int width = 1 << msew;
   const int row_mem = transpose ? column : row;
@@ -542,13 +565,11 @@ static void matrix_page_check_execute_read(
       set_mreg(mreg_id, register_row, register_column, value, msew);
     }
   }
-  (void)s;
-  (void)m_name;
 }
 
 static void matrix_page_check_execute_write(
-    struct Decode *s, vaddr_t base, vaddr_t stride, int row, int column,
-    int msew, bool transpose, char m_name, int mreg_id,
+    vaddr_t base, vaddr_t stride, int row, int column,
+    int msew, bool transpose, int mreg_id,
     const matrix_page_check_t *check) {
   const int width = 1 << msew;
   const int row_mem = transpose ? column : row;
@@ -584,8 +605,6 @@ static void matrix_page_check_execute_write(
       }
     }
   }
-  (void)s;
-  (void)m_name;
 }
 #endif // CONFIG_AME_MATRIX_PAGE_CHECK
 
@@ -599,8 +618,11 @@ static inline void vaddr_read_matrix_internal(struct Decode *s, vaddr_t base, va
                               (size_t)(transpose ? row : column) << msew,
                               MEM_TYPE_MATRIX_READ, m_name, mreg_id,
                               transpose, 1 << msew, false, &check);
-  matrix_page_check_execute_read(s, base, stride, row, column, msew, transpose,
-                                 m_name, mreg_id, &check);
+#ifdef CONFIG_AME_MEM_ACCESS_CHECK
+  matrix_page_check_validate_store_conflicts(s, base, stride, &check);
+#endif // CONFIG_AME_MEM_ACCESS_CHECK
+  matrix_page_check_execute_read(base, stride, row, column, msew, transpose,
+                                 mreg_id, &check);
   return;
 #endif
   if (mmu_mode == MMU_TRANSLATE) {
@@ -712,8 +734,8 @@ void vaddr_write_matrix(struct Decode *s, vaddr_t base, vaddr_t stride,
                               (size_t)(transpose ? row : column) << msew,
                               MEM_TYPE_MATRIX_WRITE, m_name, mreg_id,
                               transpose, 1 << msew, false, &check);
-  matrix_page_check_execute_write(s, base, stride, row, column, msew,
-                                  transpose, m_name, mreg_id, &check);
+  matrix_page_check_execute_write(base, stride, row, column, msew,
+                                  transpose, mreg_id, &check);
   return;
 #endif
   if (mmu_mode == MMU_TRANSLATE) {
