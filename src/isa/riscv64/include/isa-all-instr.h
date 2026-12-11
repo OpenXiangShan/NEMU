@@ -241,8 +241,8 @@
   f(mlat) f(mlbt) f(mlct) \
   f(msa) f(msb) f(msc) \
   f(msat) f(msbt) f(msct) \
-  f(mlawhole) f(mlbwhole) f(mlcwhole) \
-  f(msawhole) f(msbwhole) f(mscwhole) \
+  f(mlascale) f(mlbscale) f(mlascalet) f(mlbscalet) \
+  f(msascale) f(msbscale) f(msascalet) f(msbscalet) \
   f(mmacc)
 #else
 #define MATRIX_INSTR_NULLARY(f)

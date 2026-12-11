@@ -34,6 +34,7 @@
 #endif // CONFIG_AME_MEM_ACCESS_CHECK
 #include "mcommon.h"
 #include "ame/raw-fp4.h"
+#include <ame/matrix-memory.h>
 #include "ame/mstore.h"
 
 #ifdef PRINT_AMUCTRLIO
@@ -50,9 +51,10 @@ uint8_t get_size(mcfg_t cfg) {
     case MTYPECODE_INT4:
     case MTYPECODE_UINT4:
     case MTYPECODE_NVFP4:
+    case MTYPECODE_MXFP8E5M2:
+    case MTYPECODE_MXFP8E4M3:
+    case MTYPECODE_MXINT4:
     case MTYPECODE_MXFP4:
-    case MTYPECODE_FP2PACK4:
-    case MTYPECODE_FP2PACK5:
       dsize = 0;
       break;
     case MTYPECODE_FP16:
@@ -98,17 +100,9 @@ void check_size(Decode *s, uint64_t rmax_mreg, uint64_t cmax_mreg,
   }
 }
 
-static bool validate_raw_fp4_access(mcfg_t cfg, uint64_t mreg_id,
-                                    char m_name) {
-  bool raw_fp4 = is_raw_fp4(cfg) || (cfg.table_set == 0 && mreg_id < 4 &&
-                  (cfg.type_code == MTYPECODE_INT4 || cfg.type_code == MTYPECODE_UINT4));
-  if (is_raw_fp4_type_code(cfg) && !raw_fp4) {
-    longjmp_exception(EX_II);
-  }
-  if (raw_fp4 && (mreg_id >= 4 || (m_name != 'a' && m_name != 'b'))) {
-    longjmp_exception(EX_II);
-  }
-  return raw_fp4;
+static bool packed_tr_access(mcfg_t cfg, unsigned reg) {
+  if (reg >= 4 && scale_group_size(cfg)) longjmp_exception(EX_II);
+  return reg < 4 && is_supported_mcfg(cfg) && get_pack(cfg) == 2;
 }
 
 void exec_mld(Decode *s, uint64_t base_addr, uint64_t row_byte_stride,
@@ -185,6 +179,9 @@ void exec_mst(Decode *s, uint64_t base_addr, uint64_t row_byte_stride,
 #endif // CONFIG_AME_MEM_ACCESS_CHECK
 }
 
+static void mld_whole(Decode *s, char m_name);
+static void mst_whole(Decode *s, char m_name);
+
 void mld(Decode *s, bool is_trans, char m_name) {
   uint64_t td = s->dest.reg;
 
@@ -196,8 +193,13 @@ void mld(Decode *s, bool is_trans, char m_name) {
   } else if (m_name == 'c') {
     if (td < 4) { longjmp_exception(EX_II); }
   }
+  uint64_t row_byte_stride = reg_l(s->src2.reg);
+  if (!is_trans && row_byte_stride == 0) {
+    mld_whole(s, m_name);
+    return;
+  }
   uint8_t dsize = get_size(cpu.mcfg[td]);
-  bool raw_fp4 = validate_raw_fp4_access(cpu.mcfg[td], td, m_name);
+  bool raw_fp4 = packed_tr_access(cpu.mcfg[td], td);
   uint64_t rmax_mreg = 0, cmax_mreg = 0;
 
   switch (m_name) {
@@ -219,7 +221,7 @@ void mld(Decode *s, bool is_trans, char m_name) {
   }
 
   check_size(s, rmax_mreg, cmax_mreg, m_name, dsize, raw_fp4);
-  exec_mld(s, reg_l(s->src1.reg), reg_l(s->src2.reg), td,
+  exec_mld(s, reg_l(s->src1.reg), row_byte_stride, td,
     (int)rmax_mreg, (int)cmax_mreg, dsize, is_trans, m_name, raw_fp4);
 }
 
@@ -232,8 +234,13 @@ void mst(Decode *s, bool is_trans, char m_name) {
   } else if (m_name == 'c') {
     if (ts3 < 4) { longjmp_exception(EX_II); }
   }
+  uint64_t row_byte_stride = reg_l(s->src2.reg);
+  if (!is_trans && row_byte_stride == 0) {
+    mst_whole(s, m_name);
+    return;
+  }
   uint8_t dsize = get_size(cpu.mcfg[ts3]);
-  bool raw_fp4 = validate_raw_fp4_access(cpu.mcfg[ts3], ts3, m_name);
+  bool raw_fp4 = packed_tr_access(cpu.mcfg[ts3], ts3);
   uint64_t rmax_mreg = 0, cmax_mreg = 0;
 
   switch (m_name) {
@@ -255,13 +262,12 @@ void mst(Decode *s, bool is_trans, char m_name) {
   }
 
   check_size(s, rmax_mreg, cmax_mreg, m_name, dsize, raw_fp4);
-  exec_mst(s, reg_l(s->src1.reg), reg_l(s->src2.reg), ts3,
+  exec_mst(s, reg_l(s->src1.reg), row_byte_stride, ts3,
     (int)rmax_mreg, (int)cmax_mreg, dsize, is_trans, m_name, raw_fp4);
 }
 
-void mld_whole(Decode *s, char m_name) {
+static void mld_whole(Decode *s, char m_name) {
   uint64_t td = s->dest.reg;
-  (void)validate_raw_fp4_access(cpu.mcfg[td], td, m_name);
   uint8_t dsize = m_name == 'c' ? 2 : 0;
   uint64_t row_byte_stride = m_name == 'c' ? ARENUM8 : TRENUM8;
 
@@ -270,15 +276,42 @@ void mld_whole(Decode *s, char m_name) {
     dsize, false, m_name, false);
 }
 
-void mst_whole(Decode *s, char m_name) {
+static void mst_whole(Decode *s, char m_name) {
   uint64_t ts3 = s->dest.reg;
-  (void)validate_raw_fp4_access(cpu.mcfg[ts3], ts3, m_name);
   uint8_t dsize = m_name == 'c' ? 2 : 0;
   uint64_t row_byte_stride = m_name == 'c' ? ARENUM8 : TRENUM8;
 
   exec_mst(s, reg_l(s->src1.reg), row_byte_stride, ts3,
     ROWNUM, m_name == 'c' ? ARENUM32 : TRENUM8,
     dsize, false, m_name, false);
+}
+
+void scale_ldst(Decode *s, bool is_b, bool transpose, bool store) {
+  unsigned reg = s->dest.reg;
+  if (reg >= 4) longjmp_exception(EX_II);
+  uint64_t stride = reg_l(s->src2.reg);
+  uint64_t base = reg_l(s->src1.reg);
+  unsigned rows = ROWNUM, groups = SCALE_ROW_BYTES;
+  if (!transpose && stride == 0) {
+    stride = SCALE_ROW_BYTES;
+  } else {
+    mcfg_t cfg = cpu.mcfg[reg];
+    unsigned group = scale_group_size(cfg);
+    if (!group) longjmp_exception(EX_II);
+    uint64_t r = is_b ? mtilen->val : mtilem->val;
+    uint64_t k = mtilek->val;
+    if (r > ROWNUM || k > TRENUM8 * get_pack(cfg)) longjmp_exception(EX_II);
+    rows = r;
+    groups = (k + group - 1) / group;
+  }
+  if (!rows || !groups) return;
+  if (scale_matrix_access(s, base, stride, rows, groups, transpose, store,
+                          is_b ? 'b' : 'a', reg)) {
+    if (!store) mp_set_dirty();
+#ifdef CONFIG_AME_MEM_ACCESS_CHECK
+    if (store) mstore_queue_emplace(base, stride, rows, groups, MSEW_SCALE, transpose);
+#endif
+  }
 }
 
 #endif // CONFIG_RV_AME

@@ -81,28 +81,36 @@ def_EHelper(msct) {
   mst(s, true, 'c');
 }
 
-def_EHelper(mlawhole) {
-  mld_whole(s, 'a');
+def_EHelper(mlascale) {
+  scale_ldst(s, false, false, false);
 }
 
-def_EHelper(mlbwhole) {
-  mld_whole(s, 'b');
+def_EHelper(mlbscale) {
+  scale_ldst(s, true, false, false);
 }
 
-def_EHelper(mlcwhole) {
-  mld_whole(s, 'c');
+def_EHelper(mlascalet) {
+  scale_ldst(s, false, true, false);
 }
 
-def_EHelper(msawhole) {
-  mst_whole(s, 'a');
+def_EHelper(mlbscalet) {
+  scale_ldst(s, true, true, false);
 }
 
-def_EHelper(msbwhole) {
-  mst_whole(s, 'b');
+def_EHelper(msascale) {
+  scale_ldst(s, false, false, true);
 }
 
-def_EHelper(mscwhole) {
-  mst_whole(s, 'c');
+def_EHelper(msbscale) {
+  scale_ldst(s, true, false, true);
+}
+
+def_EHelper(msascalet) {
+  scale_ldst(s, false, true, true);
+}
+
+def_EHelper(msbscalet) {
+  scale_ldst(s, true, true, true);
 }
 
 #endif // CONFIG_RV_AME
