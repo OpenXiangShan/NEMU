@@ -20,37 +20,11 @@
 
 struct Decode;
 
-#ifdef CONFIG_RV_AME
-#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
-#define MATRIX_PAGE_CHECK_MAX_SEGMENTS 512
-
-typedef struct {
-  paddr_t paddr;
-  size_t len;
-  int memory_row;
-  size_t row_offset;
-} matrix_page_segment_t;
-
-typedef struct {
-  vaddr_t page_va;
-  paddr_t page_pa;
-} matrix_page_translation_t;
-
-typedef struct {
-  matrix_page_segment_t segments[MATRIX_PAGE_CHECK_MAX_SEGMENTS];
-  matrix_page_translation_t translations[MATRIX_PAGE_CHECK_MAX_SEGMENTS];
-  size_t nr_segments;
-  size_t nr_translations;
-  int mmu_mode;
-} matrix_page_check_t;
-
-bool matrix_page_check_preflight(struct Decode *s, vaddr_t base, vaddr_t stride,
-                                 int memory_rows, size_t row_bytes, int type,
-                                 char m_name, int mreg_id, bool transpose,
-                                 int element_width, bool packed_fp4,
-                                 matrix_page_check_t *check);
-#endif // CONFIG_AME_MATRIX_PAGE_CHECK
-#endif // CONFIG_RV_AME
+#if defined(CONFIG_RV_AME) && defined(CONFIG_AME_MATRIX_PAGE_CHECK)
+int vaddr_matrix_mmu_mode(vaddr_t base, int len, int type, int *cause);
+int vaddr_matrix_translate_page(vaddr_t va, size_t len, int type,
+                                int mmu_mode, paddr_t *paddr);
+#endif // CONFIG_RV_AME && CONFIG_AME_MATRIX_PAGE_CHECK
 
 word_t vaddr_ifetch(vaddr_t addr, int len);
 word_t vaddr_read(struct Decode *s, vaddr_t addr, int len, int mmu_mode);

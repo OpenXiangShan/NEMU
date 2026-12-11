@@ -136,12 +136,13 @@ void exec_mld(Decode *s, uint64_t base_addr, uint64_t row_byte_stride,
     return;
   }
 
+#ifndef CONFIG_AME_MATRIX_PAGE_CHECK
+  // Preserve the upstream ordering when page preflight is disabled.
+  mp_set_dirty();
+#endif
   rtl_lmm(s, &base_addr, &row_byte_stride,
     row, column, dsize, is_trans,
     MMU_TRANSLATE, m_name, td);
-  // A matrix load may fault during preflight or execution; mark dirty only
-  // after rtl_lmm() returns successfully.
-  mp_set_dirty();
 #ifdef CONFIG_AME_TILEREG_UB_CHECK
   // Track the register rectangle in instruction order, including deferred REF loads.
   ame_matrix_region_mark_write(td, row, (uint64_t)column << dsize,
