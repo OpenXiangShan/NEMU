@@ -137,7 +137,6 @@ void exec_mld(Decode *s, uint64_t base_addr, uint64_t row_byte_stride,
   }
 
   mp_set_dirty();
-
   rtl_lmm(s, &base_addr, &row_byte_stride,
     row, column, dsize, is_trans,
     MMU_TRANSLATE, m_name, td);

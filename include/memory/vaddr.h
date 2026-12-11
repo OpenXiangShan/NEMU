@@ -19,6 +19,13 @@
 #include <common.h>
 
 struct Decode;
+
+#if defined(CONFIG_RV_AME) && defined(CONFIG_AME_MATRIX_PAGE_CHECK)
+int vaddr_matrix_mmu_mode(vaddr_t base, int len, int type, int *cause);
+int vaddr_matrix_translate_page(vaddr_t va, size_t len, int type,
+                                int mmu_mode, paddr_t *paddr);
+#endif // CONFIG_RV_AME && CONFIG_AME_MATRIX_PAGE_CHECK
+
 word_t vaddr_ifetch(vaddr_t addr, int len);
 word_t vaddr_read(struct Decode *s, vaddr_t addr, int len, int mmu_mode);
 void vaddr_read_matrix(struct Decode *s, vaddr_t base, vaddr_t stride,
