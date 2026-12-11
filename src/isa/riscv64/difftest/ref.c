@@ -543,11 +543,8 @@ void isa_update_mhpmcounter_overflow(uint64_t mhpmeventOverflowVec) {
 
 #ifdef CONFIG_RV_IMSIC
 void isa_update_external_interrupt_select() {
-  if (cpu.non_reg_interrupt_pending.from_aia_meip || cpu.non_reg_interrupt_pending.from_aia_seip) {
-    cpu.external_interrupt_select = true;
-  } else {
-    cpu.external_interrupt_select = false;
-  }
+  cpu.external_interrupt_select_plat_meip = cpu.non_reg_interrupt_pending.sel_plat_meip & cpu.non_reg_interrupt_pending.platform_irp_meip;
+  cpu.external_interrupt_select_plat_seip = cpu.non_reg_interrupt_pending.sel_plat_seip & cpu.non_reg_interrupt_pending.platform_irp_seip;
 }
 
 void isa_update_mtopi() {
