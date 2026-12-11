@@ -39,7 +39,6 @@
 def_EHelper(mmacc) {
   // Check MS
   require_matrix();
-  mp_set_dirty();
   uint64_t tile_m = mtilem->val;
   uint64_t tile_k = mtilek->val;
   uint64_t tile_n = mtilen->val;
@@ -49,10 +48,6 @@ def_EHelper(mmacc) {
   mcfg_t dmcfg = cpu.mcfg[td];
   mcfg_t s1mcfg = cpu.mcfg[ts1];
   mcfg_t s2mcfg = cpu.mcfg[ts2];
-  if (is_raw_fp4_type_code(s1mcfg) || is_raw_fp4_type_code(s2mcfg) ||
-      is_raw_fp4_type_code(dmcfg)) {
-    longjmp_exception(EX_II);
-  }
   uint8_t dsize = get_size(dmcfg);
   uint8_t s1size = get_size(s1mcfg);
   uint8_t s2size = get_size(s2mcfg);
@@ -69,6 +64,11 @@ def_EHelper(mmacc) {
   if (mmacc_type == MMACC_TYPE_INVALID) {
     longjmp_exception(EX_II);
   }
+  bool scaled = scale_group_size(s1mcfg) != 0;
+  if (scaled && (ISDEF(CONFIG_FPU_NONE) || mfrm->val > FPCALL_RM_RMM)) {
+    longjmp_exception(EX_II);
+  }
+  mp_set_dirty();
 #ifdef CONFIG_AME_TILEREG_UB_CHECK
   if (tile_m != 0 && tile_n != 0 && tile_k != 0) {
     ame_matrix_region_check_read(ts1, tile_m, ((tile_k + get_pack(s1mcfg) - 1) / get_pack(s1mcfg)) << s1size, s->pc);
@@ -120,6 +120,9 @@ def_EHelper(mmacc) {
 #endif
     // Sticky saturation flag, mirrored into mcsr the same way mfflags is.
     mcsr->msat = msat->val;
+  } else if (scaled) {
+    mfflags->val |= scaled_mmacc(td, ts1, ts2, tile_m, tile_n, tile_k, s1mcfg, mfrm->val);
+    mcsr->mfflags = mfflags->val;
   } else /* MMACC_TYPE_FLOAT */ {
 #ifndef CONFIG_FPU_NONE
     ame_fp_matrix_begin(mfrm->val);
@@ -202,14 +205,14 @@ def_EHelper(mmacc) {
 #endif
 #ifdef CONFIG_DIFFTEST_AMU_CTRL
   amu_ctrl_queue_mma_emplace(
-    td, event_rm, msaten->val, is_float_mmacc, ts1, ts2,
+    td, event_rm, msaten->val, is_float_mmacc, scaled, ts1, ts2,
     mtilem->val, mtilen->val, mtilek->val,
     event_s1, event_s2, event_d
   );
 #endif // CONFIG_DIFFTEST_AMU_CTRL
 #ifdef CONFIG_SHARE_CTRL
   cutest_mma_emplace(
-    td, event_rm, msaten->val, is_float_mmacc, ts1, ts2,
+    td, event_rm, msaten->val, is_float_mmacc, scaled, ts1, ts2,
     mtilem->val, mtilen->val, mtilek->val,
     event_s1, event_s2, event_d
   );
@@ -217,9 +220,9 @@ def_EHelper(mmacc) {
 #ifdef PRINT_AMUCTRLIO
   fprintf(stderr,
     "[AmuCtrlIO] op=0 \n"
-    "            md=%ld, sat=%ld, isfp=%d, ms1=%ld, ms2=%ld\n"
+    "            md=%ld, sat=%ld, isfp=%d, block_scaled=%d, ms1=%ld, ms2=%ld\n"
     "            mtilem=%ld, mtilen=%ld, mtilek=%ld, types1=%#x, types2=%#x, typed=%#x\n",
-    td, msaten->val, is_float_mmacc, ts1, ts2,
+    td, msaten->val, is_float_mmacc, scaled, ts1, ts2,
     mtilem->val, mtilen->val, mtilek->val,
     event_s1, event_s2, event_d);
 #endif // PRINT_AMUCTRLIO
@@ -235,6 +238,7 @@ def_EHelper(mzero) {
       }
     }
   } else {
+    memset(cpu.mscale[s->dest.reg], 0, sizeof(cpu.mscale[0]));
     for (int i = 0; i < ROWNUM; i++) {
       for (int j = 0; j < TRENUM64; j++) {
         set_mreg(s->dest.reg, i, j, 0, 3);

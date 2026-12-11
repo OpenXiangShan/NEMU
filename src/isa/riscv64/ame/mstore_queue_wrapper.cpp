@@ -106,11 +106,11 @@ bool mstore_queue_check_addr_conflict(uint64_t addr, int len) {
     uint32_t row_mem = mstore.transpose ? mstore.column : mstore.row;
     uint32_t column_mem = mstore.transpose ? mstore.row : mstore.column;
 
-    if (mstore.msew == MSEW_FP4) {
+    if (mstore.msew == MSEW_FP4 || mstore.msew == MSEW_SCALE) {
       if (row_mem == 0 || column_mem == 0) {
         continue;
       }
-      uint64_t row_len = ((uint64_t)column_mem + 1) / 2;
+      uint64_t row_len = matrix_row_bytes(column_mem, mstore.msew);
       for (uint32_t row = 0; row < row_mem; row++) {
         if (row != 0 && mstore.stride > UINT64_MAX / row) {
           return true;

@@ -115,22 +115,6 @@ rtlreg_t mma_int_operand(int reg, uint64_t row, uint64_t k, bool packed, bool is
 }
 #endif
 
-uint8_t get_pack(mcfg_t cfg) {
-  switch (cfg.type_code) {
-    case MTYPECODE_INT4:
-    case MTYPECODE_UINT4:
-    case MTYPECODE_NVFP4:
-    case MTYPECODE_MXFP4:
-      return 2;
-    case MTYPECODE_FP2PACK4:
-      return 4;
-    case MTYPECODE_FP2PACK5:
-      return 5;
-    default:
-      return 1;
-  }
-}
-
 int_mmacc_type_t get_int_mmacc_type(
   uint64_t d_type, uint64_t s1_type, uint64_t s2_type
 ) {
@@ -183,6 +167,10 @@ mmacc_type_t get_mmacc_type(mcfg_t s1cfg, mcfg_t s2cfg, mcfg_t dcfg) {
   if (s1cfg.table_set != 0 || s2cfg.table_set != 0 || dcfg.table_set != 0) {
     return MMACC_TYPE_INVALID;
   }
+  if (scale_group_size(s1cfg) || scale_group_size(s2cfg)) {
+    return s1cfg.type_code == s2cfg.type_code && dcfg.type_code == MTYPECODE_FP32
+             ? MMACC_TYPE_FLOAT : MMACC_TYPE_INVALID;
+  }
   if (get_int_mmacc_type(
         dcfg.type_code, s1cfg.type_code, s2cfg.type_code
       ) != INT_MMACC_UNSUPPORTED) {
@@ -211,31 +199,34 @@ bool is_signed_int_mtype(uint64_t type_code) {
 }
 
 // Encode an MMA operand's mcfg type_code for AMU control types1/types2/typed.
-// Bits[1:0] encode element width (8/16/32/4).
+// For unscaled types, bits[1:0] encode element width (8/16/32/4).
 // Bit 2 selects signed 4/8-bit integers or the alternate floating-point format.
-// This is distinct from the byte-storage size returned by get_size().
+// Block-scaled sources use the format IDs defined in ame/event.h.
 uint8_t get_mma_op_amuctrl(uint64_t type_code) {
   switch (type_code) {
     case MTYPECODE_UINT8:
+    case MTYPECODE_NVFP4:
     case MTYPECODE_FP8E5M2:
       return 0;
     case MTYPECODE_FP16:
+    case MTYPECODE_MXFP4:
       return 1;
+    case MTYPECODE_MXINT4:
     case MTYPECODE_INT32:
     case MTYPECODE_FP32:
       return 2;
     case MTYPECODE_UINT4:
-    case MTYPECODE_NVFP4:
+    case MTYPECODE_MXFP8E5M2:
       return 3;
     case MTYPECODE_INT8:
     case MTYPECODE_FP8E4M3:
+    case MTYPECODE_MXFP8E4M3:
       return 4;
     case MTYPECODE_BF16:
       return 5;
     case MTYPECODE_TF32:
       return 6;
     case MTYPECODE_INT4:
-    case MTYPECODE_MXFP4:
       return 7;
     default:
       longjmp_exception(EX_II);

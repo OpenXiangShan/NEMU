@@ -21,7 +21,7 @@ typedef struct {
 
 static size_t calculate_state_size(const AmeReplayStateCounts *counts) {
   size_t total =
-      sizeof(*counts) + sizeof(cpu.mtr) + sizeof(cpu.macc) + sizeof(cpu.msyncr);
+      sizeof(*counts) + sizeof(cpu.mtr) + sizeof(cpu.mscale) + sizeof(cpu.macc) + sizeof(cpu.msyncr);
 #ifdef CONFIG_AME_TILEREG_UB_CHECK
   total += ame_matrix_region_state_size();
 #endif // CONFIG_AME_TILEREG_UB_CHECK
@@ -136,6 +136,7 @@ void save_ame_replay_state(void *state) {
   uint8_t *cursor = state;
   write_value(&cursor, &counts, sizeof(counts));
   write_value(&cursor, cpu.mtr, sizeof(cpu.mtr));
+  write_value(&cursor, cpu.mscale, sizeof(cpu.mscale));
   write_value(&cursor, cpu.macc, sizeof(cpu.macc));
   write_value(&cursor, cpu.msyncr, sizeof(cpu.msyncr));
 #ifdef CONFIG_AME_TILEREG_UB_CHECK
@@ -156,6 +157,7 @@ void restore_ame_replay_state(const void *state) {
   read_value(&cursor, &counts, sizeof(counts));
 
   read_value(&cursor, cpu.mtr, sizeof(cpu.mtr));
+  read_value(&cursor, cpu.mscale, sizeof(cpu.mscale));
   read_value(&cursor, cpu.macc, sizeof(cpu.macc));
   read_value(&cursor, cpu.msyncr, sizeof(cpu.msyncr));
 #ifdef CONFIG_AME_TILEREG_UB_CHECK

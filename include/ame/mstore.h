@@ -7,9 +7,10 @@
 
 #include <isa-def.h>
 
-enum { MSEW_FP4 = 7 };
+#include <ame/event.h>
 
 static inline size_t matrix_row_bytes(size_t columns, int msew) {
+  if (msew == MSEW_SCALE) return columns;
   if (msew == MSEW_FP4) return (columns + 1) / 2;
   return columns << msew;
 }

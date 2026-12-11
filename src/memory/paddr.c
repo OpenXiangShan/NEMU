@@ -22,7 +22,7 @@
 #include <memory/host.h>
 #ifdef CONFIG_RV_AME
 #include <ame/mstore.h>
-#include <ame/raw-fp4.h>
+#include <ame/matrix-memory.h>
 #endif
 #include <memory/paddr.h>
 #include <memory/store_queue_wrapper.h>
@@ -645,11 +645,7 @@ void pmem_record_reset() {
 void pmem_read_matrix(paddr_t base, paddr_t stride,
                       int row, int column, int msew, bool transpose,
                       char m_name, int mreg_id) {
-  if (msew == MSEW_FP4) {
-    raw_fp4_transfer_matrix(guest_to_host(base), stride, row, column, transpose, false, mreg_id);
-    return;
-  }
-  host_read_matrix(guest_to_host(base), stride, row, column, msew, transpose, m_name, mreg_id);
+  ame_transfer_matrix(guest_to_host(base), stride, row, column, msew, transpose, false, m_name, mreg_id);
 }
 
 #ifdef CONFIG_STORE_LOG
@@ -707,11 +703,7 @@ void pmem_write_matrix(paddr_t base, paddr_t stride,
 #ifdef CONFIG_STORE_LOG
   pmem_record_matrix_store(base, stride, row, column, msew, transpose);
 #endif // CONFIG_STORE_LOG
-  if (msew == MSEW_FP4) {
-    raw_fp4_transfer_matrix(guest_to_host(base), stride, row, column, transpose, true, mreg_id);
-    return;
-  }
-  host_write_matrix(guest_to_host(base), stride, row, column, msew, transpose, m_name, mreg_id);
+  ame_transfer_matrix(guest_to_host(base), stride, row, column, msew, transpose, true, m_name, mreg_id);
 }
 #endif // CONFIG_RV_AME
 

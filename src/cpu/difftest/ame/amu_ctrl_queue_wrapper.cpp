@@ -37,11 +37,11 @@ bool amu_ctrl_queue_empty() {
   return cpp_amu_ctrl_queue.empty();
 }
 
-void amu_ctrl_queue_mma_emplace(uint8_t md, uint8_t rm, bool sat, bool isfp,
+void amu_ctrl_queue_mma_emplace(uint8_t md, uint8_t rm, bool sat, bool isfp, bool block_scaled,
                                 uint8_t ms1, uint8_t ms2,
                                 uint16_t mtilem, uint16_t mtilen, uint16_t mtilek,
                                 uint8_t types1, uint8_t types2, uint8_t typed) {
-  amu_ctrl_event_t event;
+  amu_ctrl_event_t event{};
   event.valid = true;
   event.op = 0;
   event.rm = rm;
@@ -56,6 +56,7 @@ void amu_ctrl_queue_mma_emplace(uint8_t md, uint8_t rm, bool sat, bool isfp,
   event.types2 = types2;
   event.typed = typed;
   event.isfp = isfp;
+  event.block_scaled = block_scaled;
   event.pc = prev_s->pc;
   amu_ctrl_queue_push(event);
 }
@@ -63,24 +64,23 @@ void amu_ctrl_queue_mma_emplace(uint8_t md, uint8_t rm, bool sat, bool isfp,
 void amu_ctrl_queue_mls_emplace(uint8_t ms, bool ls, bool transpose, bool isacc,
                                 bool isA, uint64_t base, uint64_t stride,
                                 uint16_t row, uint16_t column, uint8_t msew) {
-  amu_ctrl_event_t event;
+  amu_ctrl_event_t event{};
   event.valid = true;
   event.op = 1;
   event.md = ms;
   event.sat = ls;
   event.isfp = transpose;
   event.types1 = isacc;
+  event.types2 = isA;
   event.base = base;
   event.stride = stride;
-  event.mtilem = row;
-  event.mtilen = column;
-  event.typed = msew;
+  amu_set_mls_shape(&event, row, column, msew);
   event.pc = prev_s->pc;
   amu_ctrl_queue_push(event);
 }
 
 void amu_ctrl_queue_mrelease_emplace(uint8_t msyncRd) {
-  amu_ctrl_event_t event;
+  amu_ctrl_event_t event{};
   event.op = 2;
   event.mtilem = msyncRd;
   event.pc = prev_s->pc;
@@ -88,7 +88,7 @@ void amu_ctrl_queue_mrelease_emplace(uint8_t msyncRd) {
 }
 
 void amu_ctrl_queue_mzero_emplace(bool isacc, uint8_t md) {
-  amu_ctrl_event_t event;
+  amu_ctrl_event_t event{};
   event.op = 3;
   event.md = md;
   event.base = 0x1b8;

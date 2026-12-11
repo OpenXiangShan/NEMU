@@ -239,6 +239,7 @@ typedef struct {
   } macc[4][ROWNUM];
 
   uint64_t msyncr[MSYNC];
+  uint8_t mscale[4][ROWNUM][SCALE_ROW_BYTES];
 #endif // CONFIG_RV_AME
 
 #ifdef CONFIG_RV_IMSIC
