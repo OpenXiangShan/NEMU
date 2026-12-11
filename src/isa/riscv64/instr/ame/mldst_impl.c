@@ -136,10 +136,7 @@ void exec_mld(Decode *s, uint64_t base_addr, uint64_t row_byte_stride,
     return;
   }
 
-#ifndef CONFIG_AME_MATRIX_PAGE_CHECK
-  // Preserve the upstream ordering when page preflight is disabled.
   mp_set_dirty();
-#endif
   rtl_lmm(s, &base_addr, &row_byte_stride,
     row, column, dsize, is_trans,
     MMU_TRANSLATE, m_name, td);

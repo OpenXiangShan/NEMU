@@ -342,9 +342,6 @@ void ame_matrix_page_check_read(struct Decode *s, vaddr_t base, vaddr_t stride,
 #ifdef CONFIG_AME_MEM_ACCESS_CHECK
   matrix_page_check_validate_store_conflicts(s, base, stride, &check);
 #endif // CONFIG_AME_MEM_ACCESS_CHECK
-  // The page footprint has passed preflight. Mark the extension state dirty
-  // before execution can partially update the destination matrix register.
-  mp_set_dirty();
   matrix_page_check_execute_read(base, stride, row, column, msew, transpose,
                                  mreg_id, &check);
 }
