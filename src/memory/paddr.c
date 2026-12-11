@@ -246,6 +246,7 @@ void allocate_memory_with_mmap()
     perror("mmap allocation failed");
     assert(0);
   }
+  // MADV_HUGEPAGE is defined by Linux <sys/mman.h>; guard for non-Linux hosts.
 #ifdef MADV_HUGEPAGE
   if (madvise(pmem, MEMORY_SIZE, MADV_HUGEPAGE) != 0) {
     perror("REF RAM MADV_HUGEPAGE");
