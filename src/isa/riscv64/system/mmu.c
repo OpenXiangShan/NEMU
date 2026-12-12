@@ -914,6 +914,30 @@ int get_hyperinst_mmu_state() {
 #endif
 
 #ifdef CONFIG_PERF_OPT_SHARE
+static __attribute__((noinline)) void isa_hosttlb_sync(
+    uint64_t *cached_satp, uint16_t *cached_context, uint16_t context) {
+  static uint16_t cached_common = UINT16_MAX;
+  static uint16_t cached_s_ctx = UINT16_MAX;
+  uint16_t common = context & ~(0x3u | (1u << 3)); // exclude cpu.mode and mstatus->sum
+  if (unlikely(*cached_satp != satp->val || cached_common != common)) {
+    hosttlb_flush(0);
+    *cached_satp = satp->val;
+    cached_common = common;
+    cached_s_ctx = UINT16_MAX;
+  }
+  if (cpu.mode == MODE_U) {
+    hosttlb_select_bank(0);
+  } else {
+    hosttlb_select_bank(1);
+    uint16_t s_ctx = cpu.mode | (mstatus->sum << 2);
+    if (unlikely(cached_s_ctx != s_ctx)) {
+      hosttlb_flush_bank(1);
+      cached_s_ctx = s_ctx;
+    }
+  }
+  *cached_context = context;
+}
+
 bool isa_hosttlb_check(int type) {
 #ifdef CONFIG_RV_CFI
   if (cpu.shadow_stack_access || cpu.cbo_access) return false;
@@ -933,9 +957,7 @@ bool isa_hosttlb_check(int type) {
   context |= menvcfg->sse << 6;
 #endif
   if (unlikely(cached_satp != satp->val || cached_context != context)) {
-    hosttlb_flush(0);
-    cached_satp = satp->val;
-    cached_context = context;
+    isa_hosttlb_sync(&cached_satp, &cached_context, context);
   }
   return true;
 }
@@ -944,7 +966,11 @@ bool isa_hosttlb_check(int type) {
 #ifdef CONFIG_RVH
 // Cache final translations and page faults, which remain valid until the
 // corresponding translation stage is fenced.
+#if defined(CONFIG_PERF_OPT) || defined(CONFIG_PERF_OPT_SHARE)
+#define RVH_FINAL_TLB_SIZE 65536
+#else
 #define RVH_FINAL_TLB_SIZE 4096
+#endif
 #define RVH_TLB_STAGE_HOST 0x1
 #define RVH_TLB_STAGE_VVMA 0x2
 #define RVH_TLB_STAGE_GVMA 0x4
@@ -1012,8 +1038,8 @@ static inline bool rvh_final_tlb_cacheable(int type) {
   // must not reuse or populate ordinary accesses' cached translations.
   if (cpu.shadow_stack_access || cpu.cbo_access) return false;
 #endif
-  // Reuse the final translation cache for nonvirtual FAST S/U accesses.
-  bool host_fast = ref_is_fast() && !cpu.v && !hld_st;
+  // Reuse the final translation cache for nonvirtual FASTREF and standalone PERF_OPT S/U accesses.
+  bool host_fast = (MUXDEF(CONFIG_PERF_OPT_SHARE, ref_is_fast(), ISDEF(CONFIG_PERF_OPT))) && !cpu.v && !hld_st;
   return (cpu.v || hld_st || host_fast) && !cpu.amo && !cpu.guided_exec &&
       (type == MEM_TYPE_IFETCH || !get_mprv());
 }

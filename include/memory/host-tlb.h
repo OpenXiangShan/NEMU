@@ -29,5 +29,7 @@ void hosttlb_write_matrix(struct Decode *s, vaddr_t vbase, vaddr_t stride,
                           char m_name, int mreg_id);
 void hosttlb_init();
 void hosttlb_flush(vaddr_t vaddr);
+void hosttlb_select_bank(int bank);
+void hosttlb_flush_bank(int bank);
 
 #endif

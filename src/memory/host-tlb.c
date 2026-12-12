@@ -35,12 +35,15 @@ typedef struct {
   uint64_t generation;
 } HostTLBEntry;
 
-static HostTLBEntry hosttlb[HOSTTLB_SIZE * 3];
+static HostTLBEntry hosttlb_banks[2][HOSTTLB_SIZE * 3];
+static uint64_t hosttlb_gen[2] = { 1, 1 };
+static int hosttlb_cur_bank = 0;
 static uint64_t hosttlb_generation = 1;
 // dummy_hosttlb_translate assumes that write tlb is right after read tlb by 1*HOSTTLB_SIZE
-static HostTLBEntry* const hostrtlb = &hosttlb[0];
-static HostTLBEntry* const hostwtlb = &hosttlb[HOSTTLB_SIZE];
-static HostTLBEntry* const hostxtlb = &hosttlb[HOSTTLB_SIZE * 2];
+static HostTLBEntry *hosttlb = &hosttlb_banks[0][0];
+static HostTLBEntry *hostrtlb = &hosttlb_banks[0][0];
+static HostTLBEntry *hostwtlb = &hosttlb_banks[0][HOSTTLB_SIZE];
+static HostTLBEntry *hostxtlb = &hosttlb_banks[0][HOSTTLB_SIZE * 2];
 
 static inline vaddr_t hosttlb_vpn(vaddr_t vaddr) {
   return (vaddr >> PAGE_SHIFT);
@@ -50,15 +53,36 @@ static inline int hosttlb_idx(vaddr_t vaddr) {
   return (hosttlb_vpn(vaddr) % HOSTTLB_SIZE);
 }
 
+void hosttlb_select_bank(int bank) {
+  bank = bank ? 1 : 0;
+  if (unlikely(hosttlb_cur_bank != bank)) {
+    hosttlb_cur_bank = bank;
+    hosttlb = &hosttlb_banks[bank][0];
+    hostrtlb = &hosttlb_banks[bank][0];
+    hostwtlb = &hosttlb_banks[bank][HOSTTLB_SIZE];
+    hostxtlb = &hosttlb_banks[bank][HOSTTLB_SIZE * 2];
+    hosttlb_generation = hosttlb_gen[bank];
+  }
+}
+
+void hosttlb_flush_bank(int bank) {
+  bank = bank ? 1 : 0;
+  if (unlikely(++hosttlb_gen[bank] == 0)) {
+    memset(hosttlb_banks[bank], 0, sizeof(hosttlb_banks[bank]));
+    hosttlb_gen[bank] = 1;
+  }
+  if (hosttlb_cur_bank == bank) {
+    hosttlb_generation = hosttlb_gen[bank];
+  }
+}
+
 void hosttlb_flush(vaddr_t vaddr) {
   Logm("hosttlb_flush " FMT_WORD, vaddr);
   // HostTLB entries are keyed by 4 KiB VPNs but do not retain the page-table
   // leaf size. An address-specific SFENCE.VMA must also invalidate sibling
   // entries derived from a superpage translation, so flush conservatively.
-  if (unlikely(++hosttlb_generation == 0)) {
-    memset(hosttlb, 0, sizeof(hosttlb));
-    hosttlb_generation = 1;
-  }
+  hosttlb_flush_bank(0);
+  hosttlb_flush_bank(1);
 }
 
 void hosttlb_init() {
