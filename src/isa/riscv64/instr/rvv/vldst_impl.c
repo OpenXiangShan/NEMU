@@ -430,11 +430,16 @@ void vld(Decode *s, int mode, int mmu_mode) {
   // Tail agnostic is not handled in fast path
   if (RVV_AGNOSTIC && (mode == MODE_MASK || vtype->vta) && vl_val > ori_vstart) {   // set tail of vector register to 1
     int vlmax =  mode == MODE_MASK ? VLEN / 8 : get_vlen_max(eew, vemul, 0);
-    for(int idx = vl_val; idx < vlmax; idx++) {
-      tmp_reg[1] = (uint64_t) -1;
-      for (fn = 0; fn < nf; fn++) {
-        set_vreg(vd + fn * emul, idx, tmp_reg[1], eew, 0, 0);
-        IFDEF(CONFIG_MULTICORE_DIFF, set_vec_dual_difftest_reg_idx(fn * emul, idx, tmp_reg[1], eew));
+    if (nf == 1 && !ISDEF(CONFIG_MULTICORE_DIFF) && vl_val < (uint64_t)vlmax) {
+      uint8_t *dst = (uint8_t *)&cpu.vr + vd * (VLEN / 8);
+      memset(dst + vl_val * s->v_width, 0xff, ((uint64_t)vlmax - vl_val) * s->v_width);
+    } else {
+      for(int idx = vl_val; idx < vlmax; idx++) {
+        tmp_reg[1] = (uint64_t) -1;
+        for (fn = 0; fn < nf; fn++) {
+          set_vreg(vd + fn * emul, idx, tmp_reg[1], eew, 0, 0);
+          IFDEF(CONFIG_MULTICORE_DIFF, set_vec_dual_difftest_reg_idx(fn * emul, idx, tmp_reg[1], eew));
+        }
       }
     }
   }
@@ -1175,11 +1180,16 @@ void vldff(Decode *s, int mode, int mmu_mode) {
   // Tail agnostic is not handled in fast path
   if (RVV_AGNOSTIC && (mode == MODE_MASK || vtype->vta) && vl_val > ori_vstart) {   // set tail of vector register to 1
     int vlmax =  mode == MODE_MASK ? VLEN / 8 : get_vlen_max(eew, vemul, 0);
-    for(int idx = vl_val; idx < vlmax; idx++) {
-      tmp_reg[1] = (uint64_t) -1;
-      for (fn = 0; fn < nf; fn++) {
-        set_vreg(vd + fn * emul, idx, tmp_reg[1], eew, 0, 0);
-        IFDEF(CONFIG_MULTICORE_DIFF, set_vec_dual_difftest_reg_idx(fn * emul, idx, tmp_reg[1], eew));
+    if (nf == 1 && !ISDEF(CONFIG_MULTICORE_DIFF) && vl_val < (uint64_t)vlmax) {
+      uint8_t *dst = (uint8_t *)&cpu.vr + vd * (VLEN / 8);
+      memset(dst + vl_val * s->v_width, 0xff, ((uint64_t)vlmax - vl_val) * s->v_width);
+    } else {
+      for(int idx = vl_val; idx < vlmax; idx++) {
+        tmp_reg[1] = (uint64_t) -1;
+        for (fn = 0; fn < nf; fn++) {
+          set_vreg(vd + fn * emul, idx, tmp_reg[1], eew, 0, 0);
+          IFDEF(CONFIG_MULTICORE_DIFF, set_vec_dual_difftest_reg_idx(fn * emul, idx, tmp_reg[1], eew));
+        }
       }
     }
   }

@@ -16,6 +16,7 @@
 #include "rtl/fp.h"
 #include <common.h>
 #include <stdint.h>
+#include <string.h>
 #ifdef CONFIG_RVV
 
 #include "vcompute_impl.h"
@@ -485,6 +486,152 @@ void vector_slide_check(Decode *s, bool is_over) {
   }
 }
 
+static inline uint64_t rvv_fast_scalar(Decode *s, int opcode, int is_signed) {
+  if (s->src_vmode == SRC_VX) {
+    rtlreg_t v = 0;
+    rtl_lr(s, &v, id_src1->reg, 4);
+    return v;
+  }
+  if (is_signed) return (uint64_t)(int64_t)s->isa.instr.v_opsimm.v_simm5;
+  if (opcode == MSLEU || opcode == MSGTU) return (uint64_t)(int64_t)s->isa.instr.v_opsimm.v_simm5;
+  return (uint64_t)s->isa.instr.v_opimm.v_imm5;
+}
+
+static bool fast_mask_cmp(Decode *s, int vlmax, int opcode, int is_signed) {
+  if (!s->vm || vstart->val != 0 || vtype->vsew > 3 || vtype->vlmul == 4) return false;
+  if (opcode < MSEQ || opcode > MSGT) return false;
+  const unsigned count = (unsigned)vl->val;
+  if (count > (unsigned)vlmax || count > VLEN) return false;
+  const unsigned vsew = vtype->vsew;
+  const unsigned bytes = VLEN / 8;
+  const unsigned vd = id_dest->reg, vs2 = id_src2->reg, vs1 = id_src->reg;
+  const unsigned regs = (count * (1u << vsew) + bytes - 1u) / bytes;
+  if (vs2 + regs > 32 || (s->src_vmode == SRC_VV && vs1 + regs > 32)) return false;
+
+  const uint8_t *base = (const uint8_t *)&cpu.vr;
+  const uint8_t *x = base + vs2 * bytes;
+  const uint8_t *y = base + vs1 * bytes;
+  const bool is_vv = (s->src_vmode == SRC_VV);
+  const uint64_t sv = is_vv ? 0 : rvv_fast_scalar(s, opcode, is_signed);
+  uint64_t res[VLEN / 64] = {0};
+
+#define CMP_CASE(T, op, expr) \
+  case op: \
+    for (unsigned k = 0; k < count; k++) { \
+      T au = xp[k], bu = is_vv ? yp[k] : s_u; \
+      if (expr) res[k >> 6] |= (UINT64_C(1) << (k & 63u)); \
+    } \
+    break
+#define CMP_LOOP(UT, ST) do { \
+    const UT *xp = (const UT *)x, *yp = (const UT *)y; \
+    const UT s_u = (UT)sv; \
+    switch (opcode) { \
+      CMP_CASE(UT, MSEQ,  au == bu); \
+      CMP_CASE(UT, MSNE,  au != bu); \
+      CMP_CASE(UT, MSLTU, au <  bu); \
+      CMP_CASE(UT, MSLT,  (ST)au <  (ST)bu); \
+      CMP_CASE(UT, MSLEU, au <= bu); \
+      CMP_CASE(UT, MSLE,  (ST)au <= (ST)bu); \
+      CMP_CASE(UT, MSGTU, au >  bu); \
+      CMP_CASE(UT, MSGT,  (ST)au >  (ST)bu); \
+      default: return false; \
+    } \
+  } while (0)
+  switch (vsew) {
+    case 0: CMP_LOOP(uint8_t,  int8_t);  break;
+    case 1: CMP_LOOP(uint16_t, int16_t); break;
+    case 2: CMP_LOOP(uint32_t, int32_t); break;
+    case 3: CMP_LOOP(uint64_t, int64_t); break;
+  }
+#undef CMP_LOOP
+#undef CMP_CASE
+
+  for (unsigned w = 0; w < VLEN / 64; w++) {
+    unsigned lo = w * 64;
+    if (count <= lo) {
+      if (RVV_AGNOSTIC) cpu.vr[vd]._64[w] = ~UINT64_C(0);
+    } else if (count >= lo + 64) {
+      cpu.vr[vd]._64[w] = res[w];
+    } else {
+      uint64_t keep = (~UINT64_C(0)) << (count - lo);
+      cpu.vr[vd]._64[w] = res[w] | (RVV_AGNOSTIC ? keep : (cpu.vr[vd]._64[w] & keep));
+    }
+  }
+  return true;
+}
+
+static bool fast_samewidth_arith(Decode *s, int vlmax, int opcode, int is_signed) {
+  if (!s->vm || vstart->val != 0 || vtype->vsew > 3 || vtype->vlmul == 4) return false;
+  switch (opcode) {
+    case MERGE: case ADD: case SUB: case RSUB: case AND: case OR: case XOR:
+    case MIN: case MAX: case MINU: case MAXU: case SLL: case SRL: case SRA: case MUL:
+      break;
+    default:
+      return false;
+  }
+  const unsigned count = (unsigned)vl->val;
+  if (count > (unsigned)vlmax) return false;
+  const unsigned vsew = vtype->vsew;
+  const unsigned bytes = VLEN / 8;
+  const unsigned vd = id_dest->reg, vs2 = id_src2->reg, vs1 = id_src->reg;
+  const unsigned regs = (count * (1u << vsew) + bytes - 1u) / bytes;
+  const bool is_vv = (s->src_vmode == SRC_VV);
+  if (vd + regs > 32 || vs2 + regs > 32 || (is_vv && vs1 + regs > 32)) return false;
+
+  uint8_t *base = (uint8_t *)&cpu.vr;
+  uint8_t *dst = base + vd * bytes;
+  const uint8_t *x = base + vs2 * bytes;
+  const uint8_t *y = base + vs1 * bytes;
+  const uint64_t sv = is_vv ? 0 : rvv_fast_scalar(s, opcode, is_signed);
+
+  if (opcode == MERGE) {
+    if (is_vv) {
+      memmove(dst, y, count << vsew);
+      return true;
+    }
+    switch (vsew) {
+      case 0: memset(dst, (uint8_t)sv, count); return true;
+      case 1: { uint16_t *dp = (uint16_t *)dst, v = (uint16_t)sv; for (unsigned i = 0; i < count; i++) dp[i] = v; return true; }
+      case 2: { uint32_t *dp = (uint32_t *)dst, v = (uint32_t)sv; for (unsigned i = 0; i < count; i++) dp[i] = v; return true; }
+      case 3: { uint64_t *dp = (uint64_t *)dst, v = sv;           for (unsigned i = 0; i < count; i++) dp[i] = v; return true; }
+    }
+    return false;
+  }
+
+  const unsigned sew_mask = (8u << vsew) - 1u;
+  const unsigned sh_imm_mask = (s->src_vmode == SRC_VI ? 0x1fu : sew_mask) & sew_mask;
+#define ARITH_T(UT, ST) do { \
+    UT *dp = (UT *)dst; \
+    const UT *xp = (const UT *)x, *yp = (const UT *)y; \
+    const UT su = (UT)sv; \
+    switch (opcode) { \
+      case ADD:  for (unsigned i = 0; i < count; i++) dp[i] = (UT)(xp[i] + (is_vv ? yp[i] : su)); break; \
+      case SUB:  for (unsigned i = 0; i < count; i++) dp[i] = (UT)(xp[i] - (is_vv ? yp[i] : su)); break; \
+      case RSUB: for (unsigned i = 0; i < count; i++) dp[i] = (UT)((is_vv ? yp[i] : su) - xp[i]); break; \
+      case AND:  for (unsigned i = 0; i < count; i++) dp[i] = (UT)(xp[i] & (is_vv ? yp[i] : su)); break; \
+      case OR:   for (unsigned i = 0; i < count; i++) dp[i] = (UT)(xp[i] | (is_vv ? yp[i] : su)); break; \
+      case XOR:  for (unsigned i = 0; i < count; i++) dp[i] = (UT)(xp[i] ^ (is_vv ? yp[i] : su)); break; \
+      case MUL:  for (unsigned i = 0; i < count; i++) dp[i] = (UT)(xp[i] * (is_vv ? yp[i] : su)); break; \
+      case MIN:  for (unsigned i = 0; i < count; i++) { ST a = (ST)xp[i], b = (ST)(is_vv ? yp[i] : su); dp[i] = (UT)(a < b ? a : b); } break; \
+      case MAX:  for (unsigned i = 0; i < count; i++) { ST a = (ST)xp[i], b = (ST)(is_vv ? yp[i] : su); dp[i] = (UT)(a > b ? a : b); } break; \
+      case MINU: for (unsigned i = 0; i < count; i++) { UT a = xp[i], b = is_vv ? yp[i] : su; dp[i] = a < b ? a : b; } break; \
+      case MAXU: for (unsigned i = 0; i < count; i++) { UT a = xp[i], b = is_vv ? yp[i] : su; dp[i] = a > b ? a : b; } break; \
+      case SLL:  for (unsigned i = 0; i < count; i++) dp[i] = (UT)(xp[i] << ((is_vv ? yp[i] : su) & sh_imm_mask)); break; \
+      case SRL:  for (unsigned i = 0; i < count; i++) dp[i] = (UT)(xp[i] >> ((is_vv ? yp[i] : su) & sh_imm_mask)); break; \
+      case SRA:  for (unsigned i = 0; i < count; i++) dp[i] = (UT)((ST)xp[i] >> ((is_vv ? yp[i] : su) & sh_imm_mask)); break; \
+      default: return false; \
+    } \
+  } while (0)
+  switch (vsew) {
+    case 0: ARITH_T(uint8_t,  int8_t);  break;
+    case 1: ARITH_T(uint16_t, int16_t); break;
+    case 2: ARITH_T(uint32_t, int32_t); break;
+    case 3: ARITH_T(uint64_t, int64_t); break;
+  }
+#undef ARITH_T
+  return true;
+}
+
 void arithmetic_instr(int opcode, int is_signed, int widening, int narrow, int dest_mask, Decode *s) {
   require_vector(true);
   int vlmax = get_vlmax(vtype->vsew, vtype->vlmul);
@@ -545,6 +692,19 @@ void arithmetic_instr(int opcode, int is_signed, int widening, int narrow, int d
   if(check_vstart_ignore(s)) {
     vp_set_dirty();
     return;
+  }
+  if (widening == 0 && narrow == 0 && dest_mask == 1 &&
+      fast_mask_cmp(s, vlmax, opcode, is_signed)) {
+    update_vcsr();
+    rtl_li(s, s0, 0);
+    vcsr_write(IDXVSTART, s0);
+    vp_set_dirty();
+    return;
+  }
+  if (widening == 0 && narrow == 0 && dest_mask == 0 &&
+      fast_samewidth_arith(s, vlmax, opcode, is_signed)) {
+    update_vcsr();
+    goto write_tail;
   }
   for(word_t idx = vstart->val; idx < vl->val; idx ++) {
     // mask
@@ -989,19 +1149,25 @@ void arithmetic_instr(int opcode, int is_signed, int widening, int narrow, int d
       set_vreg(id_dest->reg, idx, *s1, vtype->vsew+widening, vtype->vlmul, 1);
   }
 
+write_tail:
   if (RVV_AGNOSTIC) {
-    if(vtype->vta) {
-      int vlmax = get_vlen_max(vtype->vsew, vtype->vlmul, widening);
-      for(int idx = vl->val; idx < vlmax; idx++) {
-        if (dest_mask == 1)
-          continue;
-        *s1 = (uint64_t) -1;
-        set_vreg(id_dest->reg, idx, *s1, vtype->vsew+widening, vtype->vlmul, 1);
+    if (dest_mask) {
+      unsigned count = (unsigned)vl->val;
+      unsigned vd = id_dest->reg;
+      for (unsigned w = 0; w < VLEN / 64; w++) {
+        unsigned lo = w * 64;
+        if (count <= lo) {
+          cpu.vr[vd]._64[w] = ~UINT64_C(0);
+        } else if (count < lo + 64) {
+          cpu.vr[vd]._64[w] |= (~UINT64_C(0)) << (count - lo);
+        }
       }
-    }
-    if(dest_mask) {
-      for (int idx = vl->val; idx < VLEN; idx++) {
-        set_mask(id_dest->reg, idx, 1, vtype->vsew, vtype->vlmul);
+    } else if (vtype->vta) {
+      int vlmax = get_vlen_max(vtype->vsew, vtype->vlmul, widening);
+      if ((int)vl->val < vlmax) {
+        unsigned width = 1u << (vtype->vsew + widening);
+        uint8_t *dst = (uint8_t *)&cpu.vr + id_dest->reg * (VLEN / 8);
+        memset(dst + vl->val * width, 0xff, ((uint64_t)vlmax - vl->val) * width);
       }
     }
   }
