@@ -16,6 +16,7 @@
 #include "rtl/fp.h"
 #include <common.h>
 #include <stdint.h>
+#include <string.h>
 #ifdef CONFIG_RVV
 
 #include "vcompute_impl.h"
@@ -990,18 +991,23 @@ void arithmetic_instr(int opcode, int is_signed, int widening, int narrow, int d
   }
 
   if (RVV_AGNOSTIC) {
-    if(vtype->vta) {
-      int vlmax = get_vlen_max(vtype->vsew, vtype->vlmul, widening);
-      for(int idx = vl->val; idx < vlmax; idx++) {
-        if (dest_mask == 1)
-          continue;
-        *s1 = (uint64_t) -1;
-        set_vreg(id_dest->reg, idx, *s1, vtype->vsew+widening, vtype->vlmul, 1);
+    if (dest_mask) {
+      unsigned count = (unsigned)vl->val;
+      unsigned vd = id_dest->reg;
+      for (unsigned w = 0; w < VLEN / 64; w++) {
+        unsigned lo = w * 64;
+        if (count <= lo) {
+          cpu.vr[vd]._64[w] = ~UINT64_C(0);
+        } else if (count < lo + 64) {
+          cpu.vr[vd]._64[w] |= (~UINT64_C(0)) << (count - lo);
+        }
       }
-    }
-    if(dest_mask) {
-      for (int idx = vl->val; idx < VLEN; idx++) {
-        set_mask(id_dest->reg, idx, 1, vtype->vsew, vtype->vlmul);
+    } else if (vtype->vta) {
+      int vlmax = get_vlen_max(vtype->vsew, vtype->vlmul, widening);
+      if ((int)vl->val < vlmax) {
+        unsigned width = 1u << (vtype->vsew + widening);
+        uint8_t *dst = (uint8_t *)&cpu.vr + id_dest->reg * (VLEN / 8);
+        memset(dst + vl->val * width, 0xff, ((uint64_t)vlmax - vl->val) * width);
       }
     }
   }
