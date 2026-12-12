@@ -20,6 +20,7 @@
 #ifdef CONFIG_RVV
 
 #include "vcompute_impl.h"
+#include "vcompute_fast.h"
 #include <cpu/cpu.h>
 #include <rtl/fp.h>
 #include "vcommon.h"
@@ -547,6 +548,29 @@ void arithmetic_instr(int opcode, int is_signed, int widening, int narrow, int d
     vp_set_dirty();
     return;
   }
+  if (widening == 0 && narrow == 0 && dest_mask == 1 &&
+      fast_mask_cmp(s, vlmax, opcode, is_signed)) {
+    update_vcsr();
+    rtl_li(s, s0, 0);
+    vcsr_write(IDXVSTART, s0);
+    vp_set_dirty();
+    return;
+  }
+  if (widening == 0 && narrow == 0 && dest_mask == 0 &&
+      fast_samewidth_arith(s, vlmax, opcode, is_signed)) {
+    update_vcsr();
+    goto write_tail;
+  }
+  if (widening == 1 && narrow == 1 && dest_mask == 0 && opcode == ADD &&
+      fast_wide_add_w_e16(s, vlmax, is_signed)) {
+    update_vcsr();
+    goto write_tail;
+  }
+  if (widening == 1 && narrow == 0 && dest_mask == 0 &&
+      fast_widen_arith(s, vlmax, opcode, is_signed)) {
+    update_vcsr();
+    goto write_tail;
+  }
   for(word_t idx = vstart->val; idx < vl->val; idx ++) {
     // mask
     rtlreg_t mask = get_mask(0, idx);
@@ -990,6 +1014,7 @@ void arithmetic_instr(int opcode, int is_signed, int widening, int narrow, int d
       set_vreg(id_dest->reg, idx, *s1, vtype->vsew+widening, vtype->vlmul, 1);
   }
 
+write_tail:
   if (RVV_AGNOSTIC) {
     if (dest_mask) {
       unsigned count = (unsigned)vl->val;
