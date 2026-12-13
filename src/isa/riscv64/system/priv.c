@@ -2003,12 +2003,8 @@ static word_t csr_read(uint32_t csrid) {
 #endif // CONFIG_RV_AIA
 
     case CSR_MIP:
-#ifndef CONFIG_RVH
-        difftest_skip_ref();
-        return mip->val;
-#else
+        IFNDEF(CONFIG_RVH, difftest_skip_ref());
         return get_mip();
-#endif
 
 #ifdef CONFIG_RV_PMP_CSR
     case CSR_PMPADDR_BASE ... CSR_PMPADDR_BASE+CSR_PMPADDR_MAX_NUM-1:
