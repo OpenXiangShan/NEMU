@@ -29,9 +29,12 @@ jobs:
       - name: Get workloads URL
         id: get-url
         run: |
-          metadata_url=$(curl -s https://api.github.com/repos/OpenXiangShan/workload-builder/releases/latest | jq -r '.assets[0].url')
-          asset_url=$(curl -s "$metadata_url" | jq -r '.browser_download_url')
-          echo "url=$asset_url" >> $GITHUB_OUTPUT
+          asset_url=$(curl -fsSL \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            https://api.github.com/repos/OpenXiangShan/workload-builder/releases/latest \
+            | jq -er '.assets[0].browser_download_url')
+          echo "url=$asset_url" >> "$GITHUB_OUTPUT"
       - name: Cache workloads
         uses: actions/cache@v6
         id: cache-workloads
@@ -63,27 +66,46 @@ jobs:
       run: |
         bash ./scripts/check_configs.sh
 
-  compilation-all:
+  compilation-all-shard:
     strategy:
       matrix:
         container-version: ['ubuntu-22.04', 'ubuntu-24.04']
+        shard: [1, 2, 3, 4]
       fail-fast: false
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/openxiangshan/xs-env:${{ matrix.container-version }}
     continue-on-error: false
-    name: Compilation - all configs
-    timeout-minutes: 60
+    name: Compilation - all configs (${{ matrix.container-version }}, ${{ matrix.shard }}/4)
+    timeout-minutes: 30
     steps:
     - name: Checkout repository
       uses: actions/checkout@v7
     - name: Setup env
       run: |
-        echo "NEMU_HOME=$GITHUB_WORKSPACE" >> $GITHUB_ENV
+        echo "NEMU_HOME=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
     - name: Try to compile
       id: list_configs
       run: |
-        bash ./scripts/compilation-test.sh
+        bash ./scripts/compilation-test.sh --shard "${{ matrix.shard }}/4"
+
+  compilation-all:
+    needs: compilation-all-shard
+    if: always()
+    strategy:
+      matrix:
+        container-version: ['ubuntu-22.04', 'ubuntu-24.04']
+      fail-fast: false
+    runs-on: ubuntu-latest
+    continue-on-error: false
+    name: Compilation - all configs (${{ matrix.container-version }})
+    steps:
+    - name: Verify all shards succeeded
+      run: |
+        if [ "${{ needs.compilation-all-shard.result }}" != "success" ]; then
+          echo "Compilation shards did not all succeed (result=${{ needs.compilation-all-shard.result }})" >&2
+          exit 1
+        fi
 
   basic-xiangshan:
     needs: fetch-workloads
