@@ -1515,6 +1515,11 @@ inline void update_mtopi() {
 #endif
 
 #ifdef CONFIG_RV_IMSIC
+static inline bool external_seip_pending(void) {
+  const struct NonRegInterruptPending *pending = &cpu.non_reg_interrupt_pending;
+  return pending->sel_plat_seip ? pending->platform_irp_seip : pending->from_aia_seip;
+}
+
 inline void update_stopi() {
   update_siprios();
 
@@ -1527,7 +1532,13 @@ inline void update_stopi() {
   bool stopi_is_not_zero = stopi_gather != 0;
   bool sel_plat_seip = cpu.external_interrupt_select_plat_seip;
 
-  set_iprios_sort(stopi_gather, cpu.SIpriosSort, cpu.SIprios_rdata, IRQ_SEIP, (mtopei_t*)&cpu.fromaia.stopei, sel_plat_seip);
+  mtopei_t sei_priority = (mtopei_t)cpu.fromaia.stopei;
+  bool inject_sei = mvip->seip && (mideleg->sei != mvien->seie);
+  if (inject_sei && !external_seip_pending()) {
+    sei_priority.iprio = 256;
+  }
+
+  set_iprios_sort(stopi_gather, cpu.SIpriosSort, cpu.SIprios_rdata, IRQ_SEIP, &sei_priority, sel_plat_seip);
 
   uint8_t s_iid_idx = high_iprio(cpu.SIpriosSort, IRQ_SEIP);
   uint8_t s_iid_num = interrupt_default_prio[s_iid_idx];
