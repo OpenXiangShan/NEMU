@@ -193,11 +193,11 @@ void mld(Decode *s, bool is_trans, char m_name) {
   } else if (m_name == 'c') {
     if (td < 4) { longjmp_exception(EX_II); }
   }
-  uint64_t row_byte_stride = reg_l(s->src2.reg);
-  if (!is_trans && row_byte_stride == 0) {
+  if (!is_trans && s->src2.reg == 0) {
     mld_whole(s, m_name);
     return;
   }
+  uint64_t row_byte_stride = reg_l(s->src2.reg);
   uint8_t dsize = get_size(cpu.mcfg[td]);
   bool raw_fp4 = packed_tr_access(cpu.mcfg[td], td);
   uint64_t rmax_mreg = 0, cmax_mreg = 0;
@@ -234,11 +234,11 @@ void mst(Decode *s, bool is_trans, char m_name) {
   } else if (m_name == 'c') {
     if (ts3 < 4) { longjmp_exception(EX_II); }
   }
-  uint64_t row_byte_stride = reg_l(s->src2.reg);
-  if (!is_trans && row_byte_stride == 0) {
+  if (!is_trans && s->src2.reg == 0) {
     mst_whole(s, m_name);
     return;
   }
+  uint64_t row_byte_stride = reg_l(s->src2.reg);
   uint8_t dsize = get_size(cpu.mcfg[ts3]);
   bool raw_fp4 = packed_tr_access(cpu.mcfg[ts3], ts3);
   uint64_t rmax_mreg = 0, cmax_mreg = 0;
@@ -292,7 +292,7 @@ void scale_ldst(Decode *s, bool is_b, bool transpose, bool store) {
   uint64_t stride = reg_l(s->src2.reg);
   uint64_t base = reg_l(s->src1.reg);
   unsigned rows = ROWNUM, groups = SCALE_ROW_BYTES;
-  if (!transpose && stride == 0) {
+  if (!transpose && s->src2.reg == 0) {
     stride = SCALE_ROW_BYTES;
   } else {
     mcfg_t cfg = cpu.mcfg[reg];
