@@ -173,6 +173,19 @@ def_EHelper(mmacc) {
   bool is_float_mmacc = mmacc_type == MMACC_TYPE_FLOAT;
 #endif
 #ifdef CONFIG_DIFFTEST_AMU_CTRL
+  // Retained DUT event encoding distinguishes BF16 from IEEE FP16 even though
+  // both have 16-bit elements. Their verifier arithmetic is different.
+  if (is_float_mmacc) {
+    switch (s1mcfg.type_code) {
+      case MTYPECODE_FP16: m_s_sz = 1; break;
+      case MTYPECODE_BF16: m_s_sz = 5; break;
+      case MTYPECODE_TF32: m_s_sz = 6; break;
+      case MTYPECODE_FP32: m_s_sz = 2; break;
+      default: panic("Unsupported matrix FP source encoding");
+    }
+  }
+#endif
+#ifdef CONFIG_DIFFTEST_AMU_CTRL
   amu_ctrl_queue_mma_emplace(
     td, mxrm->val, msaten->val, is_float_mmacc, ts1, ts2,
     mtilem->val, mtilen->val, mtilek->val,
