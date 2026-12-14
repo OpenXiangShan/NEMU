@@ -128,7 +128,7 @@ uint32_t scaled_mmacc(int dest, int a, int b, unsigned m, unsigned n, unsigned k
         scaled_number_t sb = decode_scale(cpu.mscale[b][j][first / group], cfg.type_code);
         if (sa.nan || sb.nan) {
           nan_scale = true;
-          continue;
+          break;
         }
         for (unsigned t = first; t < k && t < first + group; ++t) {
           scaled_number_t x = operand(a, i, t, cfg.type_code);
