@@ -361,6 +361,8 @@ void isa_difftest_uarchstatus_cpy(void *dut, bool direction) {
   // clint_take_spec_snapshot();
 #endif // CONFIG_LIGHTQS
 }
+extern bool difftest_in_raise_intr;
+
 #ifdef CONFIG_LIGHTQS
 void isa_difftest_raise_intr(word_t NO, uint64_t restore_count) {
 
@@ -378,8 +380,14 @@ void isa_difftest_raise_intr(word_t NO) {
 #endif // CONFIG_LIGHTQS
   //ramcmp();
   csr_difftest_mark_dirty();
+  IFDEF(CONFIG_TDATA1_ITRIGGER, difftest_in_raise_intr = true);
+  IFDEF(CONFIG_TDATA1_ITRIGGER, trig_action_t itrigger_action = check_triggers_itrigger(cpu.TM, NO));
+
   cpu.pc = raise_intr(NO, cpu.pc);
   set_sys_state_flag(SYS_STATE_FLUSH_TCACHE);
+
+  IFDEF(CONFIG_TDATA1_ITRIGGER, trigger_handler(TRIG_TYPE_ITRIG, itrigger_action, 0));
+  IFDEF(CONFIG_TDATA1_ITRIGGER, difftest_in_raise_intr = false);
 
 #ifdef CONFIG_LIGHTQS
   // after processing, take another snapshot
