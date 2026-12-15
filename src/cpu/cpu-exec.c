@@ -1071,7 +1071,7 @@ void cpu_exec(uint64_t n) {
     #endif
 
 #if defined(CONFIG_ISA_riscv64) && defined(CONFIG_CLINT_LOCAL_TIMER_INTERRUPT) && \
-    (!defined(CONFIG_SHARE) || !defined(CONFIG_DETERMINISTIC))
+    (!defined(CONFIG_SHARE) || !defined(CONFIG_DETERMINISTIC) || defined(CONFIG_PERF_OPT_SHARE))
       void update_riscv_timer();
       update_riscv_timer();
 #endif

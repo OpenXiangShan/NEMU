@@ -16,6 +16,7 @@
 #define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 
+#include <ctype.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -30,6 +31,11 @@
 enum {
   DIFFTEST_TO_DUT = 0,
   DIFFTEST_TO_REF = 1,
+};
+
+enum {
+  DIFFTEST_EXEC_FAST = 0,
+  DIFFTEST_EXEC_SLOW = 1,
 };
 
 enum {
@@ -52,6 +58,7 @@ typedef void (*difftest_regcpy_fn)(void *dut, bool direction);
 typedef void (*difftest_memcpy_fn)(uint64_t nemu_addr, void *dut_buf, size_t n, bool direction);
 typedef void (*difftest_load_flash_fn)(void *flash_bin, size_t size);
 typedef void (*difftest_set_ramsize_fn)(size_t ram_size);
+typedef void (*difftest_set_exec_mode_fn)(int mode);
 typedef void (*difftest_close_fn)(void);
 typedef uint64_t (*get_abs_instr_count_fn)(void);
 
@@ -60,7 +67,10 @@ typedef struct {
   const char *image_path;
   uint64_t load_addr;
   uint64_t max_instructions;
+  uint64_t step;
   size_t ram_size;
+  bool fast_mode;
+  bool fail_on_max_instructions;
 } RunnerConfig;
 
 typedef struct {
@@ -70,8 +80,9 @@ typedef struct {
   difftest_regcpy_fn regcpy;
   difftest_memcpy_fn memcpy;
   difftest_load_flash_fn load_flash;
+  difftest_set_exec_mode_fn set_exec_mode;
   difftest_close_fn close;
-  get_abs_instr_count_fn get_abs_instr_count;
+  get_abs_instr_count_fn get_instr_count;
   uint64_t *nr_vst;
   uint64_t *nr_vst_unit;
   uint64_t *nr_vst_unit_optimized;
@@ -87,18 +98,34 @@ static void usage(const char *prog) {
       "  -b                      Accepted for NEMU CLI compatibility.\n"
       "  --so PATH               NEMU shared object, default $NEMU_HOME/build/riscv64-nemu-interpreter-so.\n"
       "  --load-addr ADDR          Guest physical load address, default 0x80000000.\n"
-      "  --max-instructions NUM    Stop with an error after NUM instructions, default 1000000000.\n"
+      "  --max-instructions NUM    Stop after NUM instructions (exit 0 unless --fail-on-max-instructions), default 1000000000.\n"
       "  -I NUM                  Alias of --max-instructions.\n"
+      "  --fail-on-max-instructions\n"
+      "                          Exit non-zero if --max-instructions is reached before a good trap.\n"
       "  --ram-size BYTES          Call difftest_set_ramsize before init.\n"
+      "  --fast                    Enable DIFFTEST_EXEC_FAST mode (default step: 65536).\n"
+      "  --step NUM                Instructions per difftest_exec call (default: 1; >1 requires --fast).\n"
       "  -h, --help                Show this help.\n",
       prog);
 }
 
 static uint64_t parse_u64(const char *text, const char *name) {
+  if (text == NULL || text[0] == '\0') {
+    fprintf(stderr, "Invalid %s: empty value\n", name);
+    exit(2);
+  }
+  const char *p = text;
+  while (isspace((unsigned char)*p)) {
+    p++;
+  }
+  if (*p == '\0' || *p == '-' || *p == '+') {
+    fprintf(stderr, "Invalid %s: %s\n", name, text);
+    exit(2);
+  }
   char *end = NULL;
   errno = 0;
-  uint64_t value = strtoull(text, &end, 0);
-  if (errno != 0 || end == text || *end != '\0') {
+  uint64_t value = strtoull(p, &end, 0);
+  if (errno != 0 || end == p || *end != '\0') {
     fprintf(stderr, "Invalid %s: %s\n", name, text);
     exit(2);
   }
@@ -127,7 +154,10 @@ static RunnerConfig parse_args(int argc, char **argv) {
     .image_path = NULL,
     .load_addr = 0x80000000ull,
     .max_instructions = 1000000000ull,
+    .step = 0,
     .ram_size = 0,
+    .fast_mode = false,
+    .fail_on_max_instructions = false,
   };
 
   for (int i = 1; i < argc; i++) {
@@ -164,12 +194,26 @@ static RunnerConfig parse_args(int argc, char **argv) {
         exit(2);
       }
       cfg.max_instructions = parse_u64(argv[i], "-I");
+    } else if (strcmp(arg, "--fail-on-max-instructions") == 0) {
+      cfg.fail_on_max_instructions = true;
     } else if (strcmp(arg, "--ram-size") == 0) {
       if (++i >= argc) {
         fprintf(stderr, "Missing value for --ram-size\n");
         exit(2);
       }
       cfg.ram_size = (size_t)parse_u64(argv[i], "--ram-size");
+    } else if (strcmp(arg, "--fast") == 0) {
+      cfg.fast_mode = true;
+    } else if (strcmp(arg, "--step") == 0) {
+      if (++i >= argc) {
+        fprintf(stderr, "Missing value for --step\n");
+        exit(2);
+      }
+      cfg.step = parse_u64(argv[i], "--step");
+      if (cfg.step == 0) {
+        fprintf(stderr, "Invalid --step: must be > 0\n");
+        exit(2);
+      }
     } else if (strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0) {
       usage(argv[0]);
       exit(0);
@@ -182,6 +226,13 @@ static RunnerConfig parse_args(int argc, char **argv) {
     }
   }
 
+  if (cfg.step == 0) {
+    cfg.step = cfg.fast_mode ? 65536ull : 1ull;
+  }
+  if (cfg.step > 1 && !cfg.fast_mode) {
+    fprintf(stderr, "Invalid --step %" PRIu64 ": batched execution (--step > 1) requires --fast\n", cfg.step);
+    exit(2);
+  }
   if (cfg.so_path == NULL) {
     cfg.so_path = make_default_so_path();
   }
@@ -226,13 +277,28 @@ static RefApi load_ref_api(const RunnerConfig *cfg) {
     api.memcpy = (difftest_memcpy_fn)load_required_symbol(api.handle, "difftest_memcpy");
   }
   api.load_flash = (difftest_load_flash_fn)load_optional_symbol(api.handle, "difftest_load_flash");
+  api.set_exec_mode = (difftest_set_exec_mode_fn)load_optional_symbol(api.handle, "difftest_set_exec_mode");
   api.close = (difftest_close_fn)load_optional_symbol(api.handle, "difftest_close");
-  api.get_abs_instr_count = (get_abs_instr_count_fn)load_optional_symbol(api.handle, "get_abs_instr_count");
+  if (cfg->fast_mode) {
+    api.get_instr_count = (get_abs_instr_count_fn)load_optional_symbol(api.handle, "difftest_get_instr_count");
+  }
+  if (api.get_instr_count == NULL) {
+    api.get_instr_count = (get_abs_instr_count_fn)load_optional_symbol(api.handle, "get_abs_instr_count");
+  }
   api.nr_vst = (uint64_t *)load_optional_symbol(api.handle, "g_nr_vst");
   api.nr_vst_unit = (uint64_t *)load_optional_symbol(api.handle, "g_nr_vst_unit");
   api.nr_vst_unit_optimized = (uint64_t *)load_optional_symbol(api.handle, "g_nr_vst_unit_optimized");
   api.difftest_reg_size = (const unsigned *)load_required_symbol(api.handle, "DIFFTEST_REG_SIZE");
   api.state = (NEMUState *)load_required_symbol(api.handle, "nemu_state");
+
+  if (cfg->fast_mode && api.set_exec_mode == NULL) {
+    fprintf(stderr, "The loaded NEMU shared object does not export difftest_set_exec_mode\n");
+    exit(1);
+  }
+  if (cfg->step > 1 && api.get_instr_count == NULL) {
+    fprintf(stderr, "Batched execution (--step > 1) requires difftest_get_instr_count or get_abs_instr_count\n");
+    exit(1);
+  }
 
   difftest_set_ramsize_fn set_ramsize =
       (difftest_set_ramsize_fn)load_optional_symbol(api.handle, "difftest_set_ramsize");
@@ -290,8 +356,8 @@ static uint64_t monotonic_ns(void) {
 }
 
 static uint64_t current_guest_instructions(const RefApi *api, uint64_t fallback) {
-  if (api->get_abs_instr_count != NULL) {
-    return api->get_abs_instr_count();
+  if (api->get_instr_count != NULL) {
+    return api->get_instr_count();
   }
   return fallback;
 }
@@ -342,14 +408,18 @@ int main(int argc, char **argv) {
   uint8_t *image = read_file(cfg.image_path, &image_size);
 
   api.init();
+  if (cfg.fast_mode) {
+    api.set_exec_mode(DIFFTEST_EXEC_FAST);
+  }
   initialize_flash(&api);
   api.memcpy(cfg.load_addr, image, image_size, DIFFTEST_TO_REF);
-  void *regcpy_buf = calloc(1, *api.difftest_reg_size);
-  if (regcpy_buf == NULL) {
+  void *regcpy_buf = NULL;
+  if (posix_memalign(&regcpy_buf, 4096, *api.difftest_reg_size) != 0 || regcpy_buf == NULL) {
     fprintf(stderr, "Failed to allocate %u bytes for difftest_regcpy\n", *api.difftest_reg_size);
     cleanup_ref_api(&api, image, NULL);
     return 1;
   }
+  memset(regcpy_buf, 0, *api.difftest_reg_size);
 
   uint64_t guest_instructions = 0;
   uint64_t start_ns = monotonic_ns();
@@ -361,9 +431,11 @@ int main(int argc, char **argv) {
       hit_max_instructions = true;
       break;
     }
-    api.exec(1);
-    if (api.get_abs_instr_count == NULL) {
-      guest_instructions += 1;
+    uint64_t remaining = cfg.max_instructions - guest_instructions;
+    uint64_t exec_step = cfg.step < remaining ? cfg.step : remaining;
+    api.exec(exec_step);
+    if (api.get_instr_count == NULL) {
+      guest_instructions += exec_step;
     }
     api.regcpy(regcpy_buf, DIFFTEST_TO_DUT);
   }
@@ -376,9 +448,14 @@ int main(int argc, char **argv) {
     fprintf(stderr, "NEMU stopped with bad trap at pc = 0x%" PRIx64 ", code = %" PRIu32 "\n",
         api.state->halt_pc, api.state->halt_ret);
     exit_code = 1;
-  }
-  if (hit_max_instructions) {
-    exit_code = 0;
+  } else if (hit_max_instructions) {
+    if (cfg.fail_on_max_instructions) {
+      fprintf(stderr, "NEMU reached max-instructions limit (%" PRIu64 ") without finishing\n",
+          cfg.max_instructions);
+      exit_code = 1;
+    } else {
+      exit_code = 0;
+    }
   }
 
   cleanup_ref_api(&api, image, regcpy_buf);
