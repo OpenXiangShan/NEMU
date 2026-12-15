@@ -44,6 +44,8 @@ void difftest_flush_state(void);
 int difftest_state_hash(void *dest);
 void difftest_set_store_hash(bool enabled);
 void difftest_store_hash_reset(void);
+void difftest_set_jit_enabled(bool enabled);
+void difftest_jit_get_stats(uint64_t *dest);
 
 #ifdef __cplusplus
 }
