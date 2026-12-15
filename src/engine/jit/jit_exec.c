@@ -182,6 +182,20 @@ uint8_t jit_ctx_decode_state(void) {
                    ((mstatus->mprv & 1u) ? 32u : 0u));
 }
 
+bool jit_pc_is_negative(vaddr_t pc) {
+  uint8_t fs_on = (mstatus->fs != 0) ? 1u : 0u;
+  uint64_t space;
+  uint32_t flags;
+  if (likely(jit_ctx_cached_ver == mmu_ctx_version && jit_ctx_cached_fs == fs_on)) {
+    space = jit_ctx_cached_space;
+    flags = jit_ctx_cached_flags;
+  } else {
+    jit_ctx_current(jit_tlb_current_mask_shift(), &space, &flags);
+  }
+  const JitBlock *blk = jit_blk_find(pc, space, flags);
+  return blk != NULL && ((blk->span_flags & JIT_NEGATIVE) != 0);
+}
+
 void jit_ctx_current(uint8_t mask_shift, uint64_t *space_out, uint32_t *flags_out) {
   uint8_t fs_on = (mstatus->fs != 0) ? 1u : 0u;
   if (likely(jit_ctx_cached_ver == mmu_ctx_version &&
