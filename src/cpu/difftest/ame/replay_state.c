@@ -1,6 +1,9 @@
 #include <ame/mstore_queue_wrapper.h>
 #include <ame/svstore_queue_wrapper.h>
 #include <cpu/difftest/ame/amu_ctrl_queue_wrapper.h>
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+#include <ame/matrix_page_check.h>
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
 #include <cpu/difftest/ame/msync_queue_wrapper.h>
 #include <isa.h>
 
@@ -17,6 +20,9 @@ typedef struct {
   size_t svstore;
   size_t amu_ctrl;
   size_t msync;
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+  size_t matrix_page_bytes;
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
 } AmeReplayStateCounts;
 
 static size_t calculate_state_size(const AmeReplayStateCounts *counts) {
@@ -31,6 +37,9 @@ static size_t calculate_state_size(const AmeReplayStateCounts *counts) {
 #endif // CONFIG_AME_MEM_ACCESS_CHECK
   total += counts->amu_ctrl * sizeof(amu_ctrl_event_t);
   total += counts->msync * sizeof(msync_event_t);
+#if defined(CONFIG_AME_MATRIX_PAGE_CHECK) && defined(CONFIG_DIFFTEST_AMU_CTRL)
+  total += counts->matrix_page_bytes;
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK && CONFIG_DIFFTEST_AMU_CTRL
   return total;
 }
 
@@ -42,6 +51,9 @@ static AmeReplayStateCounts get_state_counts(void) {
 #endif // CONFIG_AME_MEM_ACCESS_CHECK
   counts.amu_ctrl = amu_ctrl_queue_size();
   counts.msync = msync_queue_size();
+#if defined(CONFIG_AME_MATRIX_PAGE_CHECK) && defined(CONFIG_DIFFTEST_AMU_CTRL)
+  counts.matrix_page_bytes = ame_matrix_page_check_pending_state_size();
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK && CONFIG_DIFFTEST_AMU_CTRL
   return counts;
 }
 
@@ -148,6 +160,12 @@ void save_ame_replay_state(void *state) {
 #endif // CONFIG_AME_MEM_ACCESS_CHECK
   write_amu_ctrl_queue(&cursor, counts.amu_ctrl);
   write_msync_queue(&cursor, counts.msync);
+#if defined(CONFIG_AME_MATRIX_PAGE_CHECK) && defined(CONFIG_DIFFTEST_AMU_CTRL)
+  size_t written =
+      ame_matrix_page_check_pending_state_save(cursor);
+  assert(written == counts.matrix_page_bytes);
+  cursor += written;
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK && CONFIG_DIFFTEST_AMU_CTRL
 }
 
 void restore_ame_replay_state(const void *state) {
@@ -168,6 +186,10 @@ void restore_ame_replay_state(const void *state) {
 #endif // CONFIG_AME_MEM_ACCESS_CHECK
   restore_amu_ctrl_queue(&cursor, counts.amu_ctrl);
   restore_msync_queue(&cursor, counts.msync);
+#if defined(CONFIG_AME_MATRIX_PAGE_CHECK) && defined(CONFIG_DIFFTEST_AMU_CTRL)
+  ame_matrix_page_check_pending_state_restore(cursor, counts.matrix_page_bytes);
+  cursor += counts.matrix_page_bytes;
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK && CONFIG_DIFFTEST_AMU_CTRL
 }
 
 size_t difftest_ame_replay_state_size(void) {

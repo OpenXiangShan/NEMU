@@ -1,6 +1,9 @@
 #include <cpu/difftest/ame/amuctrl.h>
 #include <cpu/difftest/ame/amu_ctrl_queue_wrapper.h>
 #include <cpu/decode.h>
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+#include <ame/matrix_page_check.h>
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
 
 #if defined(CONFIG_RV_AME) && defined(CONFIG_SHARE_REF)
 #include <queue>
@@ -9,6 +12,9 @@ std::queue<amu_ctrl_event_t> cpp_amu_ctrl_queue;
 extern Decode *prev_s;
 void amu_ctrl_queue_reset() {
   cpp_amu_ctrl_queue = {};
+#if defined(CONFIG_AME_MATRIX_PAGE_CHECK) && defined(CONFIG_DIFFTEST_AMU_CTRL)
+  ame_matrix_page_check_pending_reset();
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK && CONFIG_DIFFTEST_AMU_CTRL
 }
 
 void amu_ctrl_queue_push(amu_ctrl_event_t store_commit) {

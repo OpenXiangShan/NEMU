@@ -267,6 +267,14 @@ config AME_REG_ACCESS_CHECK
     Enable debug checks for AME matrix register numbers, rows, and element
     indices. Disable this for higher perf.
 
+config AME_MATRIX_PAGE_CHECK
+  depends on RV_AME
+  bool "Enable exhaustive AME matrix page checks"
+  default n
+  help
+    Preflight every matrix load/store segment before changing register or memory
+    state. Disable this for the upstream matrix execution path.
+
 config AME_TILEREG_UB_CHECK
   depends on RV_AME
   bool "Check tile register undefined regions"

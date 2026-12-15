@@ -1,5 +1,8 @@
 #include <cpu/difftest/ame/amuctrl.h>
 #include <ame/mstore.h>
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+#include <ame/matrix_page_check.h>
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
 #include <cpu/difftest/ame/amu_ctrl_queue_wrapper.h>
 #ifdef CONFIG_AME_MEM_ACCESS_CHECK
 #include <ame/mstore_queue_wrapper.h>
@@ -147,6 +150,24 @@ static void exec_amu_load_store(void *amu_ctrl) {
     row = column;
     column = tmp;
   }
+#if defined(CONFIG_AME_MATRIX_PAGE_CHECK) && defined(CONFIG_DIFFTEST_AMU_CTRL)
+  if (msew != MSEW_FP4) {
+    const matrix_page_segment_t *segments;
+    size_t nr_segments;
+    Assert(ame_matrix_page_check_pending_front(&segments, &nr_segments),
+           "missing matrix page-check record for AMU event");
+    if (ls == 0) {
+      ame_matrix_page_check_execute_read(row, column, msew, transpose, ms,
+                                         segments, nr_segments);
+    } else {
+      Assert(ls == 1, "AmuCtrl.ls should be 0 or 1!");
+      ame_matrix_page_check_execute_write(row, column, msew, transpose, ms,
+                                          segments, nr_segments);
+    }
+    ame_matrix_page_check_pending_pop();
+    return;
+  }
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK && CONFIG_DIFFTEST_AMU_CTRL
   if (ls == 0) { // matrix load
     pmem_read_matrix(base, stride, row, column, msew, transpose, m_name, ms);
   } else { // matrix store

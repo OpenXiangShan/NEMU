@@ -18,6 +18,9 @@
 #define __MEMORY_PADDR_H__
 
 #include <common.h>
+#if defined(CONFIG_RV_AME) && defined(CONFIG_AME_MATRIX_PAGE_CHECK)
+#include <ame/matrix_page_check.h>
+#endif
 
 extern unsigned long MEMORY_SIZE;
 
@@ -72,6 +75,18 @@ void paddr_read_matrix(paddr_t base, paddr_t stride, int row, int column, int ms
 void paddr_write(paddr_t addr, int len, word_t data, int mode, vaddr_t vaddr);
 void paddr_write_matrix(paddr_t base, paddr_t stride, int row, int column, int msew, bool transpose,
                         int mode, vaddr_t vbase, char m_name, int mreg_id);
+#if defined(CONFIG_RV_AME) && defined(CONFIG_AME_MATRIX_PAGE_CHECK)
+void paddr_read_matrix_checked(
+    paddr_t base, paddr_t stride, int row, int column, int msew,
+    bool transpose, vaddr_t vbase, char m_name, int mreg_id,
+    const matrix_page_check_t *check);
+void paddr_write_matrix_checked(
+    paddr_t base, paddr_t stride, int row, int column, int msew,
+    bool transpose, vaddr_t vbase, char m_name, int mreg_id,
+    const matrix_page_check_t *check);
+word_t paddr_read_matrix_segment(paddr_t addr, int len);
+void paddr_write_matrix_segment(paddr_t addr, int len, word_t data);
+#endif // CONFIG_RV_AME && CONFIG_AME_MATRIX_PAGE_CHECK
 #ifdef CONFIG_RV_AME
 void pmem_read_matrix(paddr_t base, paddr_t stride,
                       int row, int column, int msew, bool transpose,
@@ -121,12 +136,24 @@ typedef struct {
 } store_log_t;
 
 #ifdef CONFIG_RV_AME
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+typedef struct {
+  paddr_t paddr;
+  size_t len;
+} matrix_store_segment_t;
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
+
 typedef struct matrix_store_log {
   size_t ref_count; // Number of owning entries across the store-log stacks.
   paddr_t stride;
   size_t rows;
   size_t row_bytes;
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+  size_t nr_segments;
+  matrix_store_segment_t segments[];
+#else
   uint8_t data[]; // Packed old memory bytes, without stride padding.
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
 } matrix_store_log_t;
 #endif // CONFIG_RV_AME
 #endif // CONFIG_STORE_LOG
