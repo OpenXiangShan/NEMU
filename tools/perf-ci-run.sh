@@ -295,6 +295,16 @@ if [ "$mode" != "native" ] && [ -n "$base_sha" ]; then
   baseline_created=true
   git -C "$baseline_dir" submodule update --init --recursive --depth=1
 
+  # Reuse pre-populated resource/ source checkouts in the baseline worktree to
+  # avoid redundant external git clones during paired builds.
+  for res_rel in resource/softfloat/repo resource/LibCheckpoint resource/gcpt_restore; do
+    if [ -d "${repo_dir}/${res_rel}" ] && [ ! -L "${repo_dir}/${res_rel}" ] && [ ! -e "${baseline_dir}/${res_rel}" ]; then
+      mkdir -p "$(dirname "${baseline_dir}/${res_rel}")"
+      cp -a "${repo_dir}/${res_rel}" "${baseline_dir}/${res_rel}"
+      git -c safe.directory='*' -C "${baseline_dir}/${res_rel}" clean -fdx >/dev/null 2>&1 || true
+    fi
+  done
+
   if [ -f "${baseline_dir}/configs/${defconfig}" ]; then
     run_baseline=true
   elif [ "$defconfig" = "riscv64-xs-ref-perf_defconfig" ] &&

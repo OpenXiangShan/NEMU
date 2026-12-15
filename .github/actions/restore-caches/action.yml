@@ -1,5 +1,5 @@
 name: Restore CI caches
-description: Restore pre-fetched CI caches from GitHub Actions cache
+description: Restore pre-fetched workloads and external resource repositories from GitHub Actions cache
 
 inputs:
   workloads-key:
@@ -8,6 +8,10 @@ inputs:
     default: ''
   workloads-path:
     description: Path to restore testing workloads (defaults to env.CI_WORKLOADS or ./workloads)
+    required: false
+    default: ''
+  resources-key:
+    description: Cache key for pre-cloned external resource repositories
     required: false
     default: ''
 
@@ -20,3 +24,13 @@ runs:
       with:
         path: ${{ inputs.workloads-path || env.CI_WORKLOADS || './workloads' }}
         key: ${{ inputs.workloads-key }}
+
+    - name: Restore external resources
+      if: inputs.resources-key != ''
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          resource/softfloat/repo
+          resource/LibCheckpoint
+          resource/gcpt_restore
+        key: ${{ inputs.resources-key }}
