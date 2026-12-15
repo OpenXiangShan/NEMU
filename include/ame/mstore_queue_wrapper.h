@@ -2,13 +2,27 @@
 #define __AME_MSTORE_QUEUE_WRAPPER_H__
 
 #include <common.h>
-#include <ame/mstore.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 #ifdef CONFIG_AME_MEM_ACCESS_CHECK
+#include <isa-def.h>
+
+typedef struct {
+  uint64_t base_vaddr;
+  uint64_t stride;
+  uint64_t pc;
+  uint32_t row;
+  uint32_t column;
+  uint32_t msew;
+  bool     transpose;
+
+  bool     valid[MSYNC];
+  uint64_t mrelease[MSYNC];
+} mstore_info_t;
+
 void mstore_queue_reset();
 void mstore_queue_push(mstore_info_t mstore_info);
 void mstore_queue_pop();
