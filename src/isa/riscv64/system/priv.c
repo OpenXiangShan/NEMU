@@ -3941,11 +3941,6 @@ word_t riscv64_priv_mnret() {
   if (mnstatus->mnpp != MODE_M) { mstatus->mprv = 0; }
 #ifdef CONFIG_RVH
   cpu.v    = (mnstatus->mnpp == MODE_M ? 0 : mnstatus->mnpv);
-#ifndef CONFIG_RV_MNRET_PRESERVE_MNPV_MNPP
-  mnstatus->mnpv = 0;
-#endif
-  // clear vsstatus.SDT when return to VU
-  vsstatus->sdt = (mnstatus->mnpp == MODE_U && mnstatus->mnpv == 1 ? 0 : vsstatus->sdt);
   set_sys_state_flag(SYS_STATE_FLUSH_TCACHE);
 #endif // config_RVH
   // clear MDT when mnret to below M
@@ -3964,6 +3959,7 @@ word_t riscv64_priv_mnret() {
   }
   cpu.mode = mnstatus->mnpp;
 #ifndef CONFIG_RV_MNRET_PRESERVE_MNPV_MNPP
+  IFDEF(CONFIG_RVH, mnstatus->mnpv = 0);
   mnstatus->mnpp = MODE_U;
 #endif
   mnstatus->nmie = 1;
