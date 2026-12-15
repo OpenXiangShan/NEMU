@@ -1,0 +1,22 @@
+name: Restore CI caches
+description: Restore pre-fetched CI caches from GitHub Actions cache
+
+inputs:
+  workloads-key:
+    description: Cache key for pre-fetched testing workloads
+    required: false
+    default: ''
+  workloads-path:
+    description: Path to restore testing workloads (defaults to env.CI_WORKLOADS or ./workloads)
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Restore workloads
+      if: inputs.workloads-key != ''
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ inputs.workloads-path || env.CI_WORKLOADS || './workloads' }}
+        key: ${{ inputs.workloads-key }}
