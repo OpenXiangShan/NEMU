@@ -148,7 +148,14 @@ void jit_tlb_init(void) {
   jit_tlb_initialized = true;
 }
 
+extern uint64_t mmu_ctx_version;
+static uint64_t jit_tlb_cached_ver = 0;
+static bool jit_tlb_cached_ok = false;
+static uint8_t jit_tlb_cached_mask_shift = 0;
+static JitMemoryContext jit_tlb_cached_ctx;
+
 void jit_tlb_flush_all(void) {
+  jit_tlb_cached_ver = 0;
   if (!jit_tlb_initialized) return;
   jit_tlb_flush_bank(0);
   jit_tlb_flush_bank(1);
@@ -212,7 +219,7 @@ uint8_t jit_tlb_current_mask_shift(void) {
 #endif
 }
 
-bool jit_tlb_prepare_context(JitMemoryContext *context, uint8_t mask_shift) {
+static bool jit_tlb_prepare_slow(JitMemoryContext *context, uint8_t mask_shift) {
   /* Eligibility checks: non-virtualized Sv39/Sv48, normal RAM access only. */
   if (!jit_fast_mode() || cpu.amo || cpu.mode >= MODE_M || jit_mprv_active() ||
       IFDEF(CONFIG_GUIDED_EXEC, cpu.guided_exec ||)
@@ -288,6 +295,29 @@ bool jit_tlb_prepare_context(JitMemoryContext *context, uint8_t mask_shift) {
   context->ram_end = base + MEMORY_SIZE;
 #ifdef CONFIG_PERF_OPT_SHARE
   context->pmem_guest_bias = (intptr_t)CONFIG_MBASE - (intptr_t)base;
+#endif
+  return true;
+}
+
+bool jit_tlb_prepare_context(JitMemoryContext *context, uint8_t mask_shift) {
+  if (unlikely(jit_tlb_cached_ver != mmu_ctx_version ||
+               jit_tlb_cached_mask_shift != mask_shift ||
+               jit_tlb_cached_ctx.generation != jit_tlb_generation)) {
+    jit_tlb_cached_ok = jit_tlb_prepare_slow(&jit_tlb_cached_ctx, mask_shift);
+    jit_tlb_cached_mask_shift = mask_shift;
+    jit_tlb_cached_ver =
+        (jit_tlb_cached_ok && !MUXDEF(CONFIG_SHARE, dynamic_config.debug_difftest, false))
+            ? mmu_ctx_version : 0;
+  }
+  if (unlikely(!jit_tlb_cached_ok || cpu.amo ||
+               IFDEF(CONFIG_GUIDED_EXEC, cpu.guided_exec ||)
+               IFDEF(CONFIG_SHARE, dynamic_config.debug_difftest ||)
+               MUXDEF(CONFIG_RVH, ({ extern bool hld_st; extern bool hlvx; hld_st || hlvx; }), false) ||
+               MUXDEF(CONFIG_RV_CFI, cpu.shadow_stack_access || cpu.cbo_access, false))) {
+    return false;
+  }
+  *context = jit_tlb_cached_ctx;
+#ifdef CONFIG_PERF_OPT_SHARE
   if (MUXDEF(CONFIG_STORE_LOG, dynamic_config.enable_store_log, false)) {
     context->store_hash_ptr = (uint8_t *)1;
     context->store_hash_end = (uint8_t *)1;
@@ -348,36 +378,51 @@ extern bool isa_hosttlb_check(int type);
 
 static uint8_t *jit_rvv_try_ptr(vaddr_t raw_addr, unsigned size, bool is_write) {
   if (unlikely(!jit_is_enabled || size == 0 || size > PAGE_SIZE)) return NULL;
-  uint8_t mask_shift = jit_tlb_current_mask_shift();
-  JitMemoryContext ctx;
-  if (unlikely(!jit_tlb_prepare_context(&ctx, mask_shift))) return NULL;
-  if (is_write && unlikely(ctx.write_table == NULL)) return NULL;
+  if (unlikely(jit_tlb_cached_ver != mmu_ctx_version ||
+               jit_tlb_cached_ctx.generation != jit_tlb_generation)) {
+    uint8_t mask_shift = jit_tlb_current_mask_shift();
+    jit_tlb_cached_ok = jit_tlb_prepare_slow(&jit_tlb_cached_ctx, mask_shift);
+    jit_tlb_cached_mask_shift = mask_shift;
+    jit_tlb_cached_ver =
+        (jit_tlb_cached_ok && !MUXDEF(CONFIG_SHARE, dynamic_config.debug_difftest, false))
+            ? mmu_ctx_version : 0;
+  }
+  if (unlikely(!jit_tlb_cached_ok || cpu.amo ||
+               IFDEF(CONFIG_GUIDED_EXEC, cpu.guided_exec ||)
+               IFDEF(CONFIG_SHARE, dynamic_config.debug_difftest ||)
+               MUXDEF(CONFIG_RVH, ({ extern bool hld_st; extern bool hlvx; hld_st || hlvx; }), false) ||
+               MUXDEF(CONFIG_RV_CFI, cpu.shadow_stack_access || cpu.cbo_access, false))) {
+    return NULL;
+  }
+  const JitMemoryContext *ctx = &jit_tlb_cached_ctx;
+  if (is_write && unlikely(ctx->write_table == NULL)) return NULL;
 
+  uint8_t mask_shift = ctx->mask_shift;
   vaddr_t addr = (vaddr_t)((int64_t)(raw_addr << mask_shift) >> mask_shift);
-  if (unlikely((vaddr_t)((int64_t)(addr << ctx.canonical_shift) >> ctx.canonical_shift) != addr))
+  if (unlikely((vaddr_t)((int64_t)(addr << ctx->canonical_shift) >> ctx->canonical_shift) != addr))
     return NULL;
   if (unlikely((addr & PAGE_MASK) > PAGE_SIZE - size)) return NULL;
 
-  const JitHostTLBEntry *table = is_write ? ctx.write_table : ctx.table;
+  const JitHostTLBEntry *table = is_write ? ctx->write_table : ctx->table;
   vaddr_t tag = addr & ~(vaddr_t)PAGE_MASK;
   const JitHostTLBEntry *e = &table[jit_tlb_idx(tag)];
   uint8_t *haddr = NULL;
   if (likely(e->tag == tag)) {
     haddr = e->offset + addr;
-  } else if (jit_tlb_l2_lookup(&ctx, addr, is_write, &haddr)) {
+  } else if (jit_tlb_l2_lookup(ctx, addr, is_write, &haddr)) {
     /* L2 hit refilled L1 */
   } else {
 #ifdef CONFIG_PERF_OPT_SHARE
     if (!isa_hosttlb_check(is_write ? MEM_TYPE_WRITE : MEM_TYPE_READ)) return NULL;
 #endif
-    if (!jit_tlb_refill_from_hosttlb(&ctx, addr, is_write)) return NULL;
+    if (!jit_tlb_refill_from_hosttlb(ctx, addr, is_write)) return NULL;
     e = &table[jit_tlb_idx(tag)];
     if (unlikely(e->tag != tag)) return NULL;
     haddr = e->offset + addr;
   }
 
   uintptr_t hp = (uintptr_t)haddr;
-  if (unlikely(hp < ctx.ram_base || hp > ctx.ram_end - size)) return NULL;
+  if (unlikely(hp < ctx->ram_base || hp > ctx->ram_end - size)) return NULL;
   return haddr;
 }
 
