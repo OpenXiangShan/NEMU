@@ -24,6 +24,7 @@
 #include <memory/store_log_hash.h>
 #include <utils/hash.h>
 #include <cpu/cpu.h>
+#include <cpu/jit.h>
 #include <difftest.h>
 
 #ifdef CONFIG_ISA_riscv64
@@ -82,12 +83,21 @@ static void* nemu_large_memcpy(void *dest, const void *src, size_t n) {
 }
 #endif
 
+void difftest_set_jit_enabled(bool enabled) {
+  jit_set_enabled(enabled);
+}
+
+void difftest_jit_get_stats(uint64_t *dest) {
+  if (dest) jit_get_stats(dest);
+}
+
 void nemu_memcpy_helper(paddr_t nemu_addr, void *dut_buf, size_t n, bool direction, void* (*cpy_func)(void*, const void*, size_t)) {
   assert(guest_to_host(nemu_addr) != NULL);
   if (direction == DIFFTEST_TO_REF) {
     cpy_func(guest_to_host(nemu_addr), dut_buf, n);
     isa_mmu_tlb_flush();
     IFDEF(CONFIG_PERF_OPT_SHARE, hosttlb_flush(0));
+    IFDEF(CONFIG_RISCV_JIT, jit_flush_all());
   }
   else cpy_func(dut_buf, guest_to_host(nemu_addr), n);
 }
@@ -99,6 +109,7 @@ void difftest_get_backed_memory(void *backed_pmem, size_t n) {
   set_pmem(true, backed_pmem);
   isa_mmu_tlb_flush();
   IFDEF(CONFIG_PERF_OPT_SHARE, hosttlb_flush(0));
+  IFDEF(CONFIG_RISCV_JIT, jit_flush_all());
 #endif
 }
 
@@ -141,16 +152,19 @@ void difftest_regcpy(void *dut, bool direction, bool restore, uint64_t restore_c
     printf("regcpy with restore called, dut = %lx restore = %d, restore_count = %lu\n", (uint64_t)dut, restore, restore_count);
     #endif // CONFIG_LIGHTQS_DEBUG
   isa_difftest_regcpy(dut, direction, restore, restore_count);
+  IFDEF(CONFIG_RISCV_JIT, if (direction == DIFFTEST_TO_REF) jit_flush_all());
 }
 #else
 void difftest_regcpy(void *dut, bool direction) {
   isa_difftest_regcpy(dut, direction);
+  IFDEF(CONFIG_RISCV_JIT, if (direction == DIFFTEST_TO_REF) jit_flush_all());
 }
 #endif // CONFIG_LIGHTQS
 
 #ifdef RV64_FULL_DIFF
 void difftest_csrcpy(void *dut, bool direction) {
   isa_difftest_csrcpy(dut, direction);
+  IFDEF(CONFIG_RISCV_JIT, if (direction == DIFFTEST_TO_REF) jit_flush_all());
 }
 
 void difftest_uarchstatus_sync(void *dut) {
@@ -507,6 +521,7 @@ void difftest_store_log_restore() {
   pmem_record_restore();
   isa_mmu_tlb_flush();
   IFDEF(CONFIG_PERF_OPT_SHARE, hosttlb_flush(0));
+  IFDEF(CONFIG_RISCV_JIT, jit_flush_all());
 }
 #endif
 #endif // CONFIG_STORE_LOG
