@@ -146,6 +146,8 @@ static void tcache_bb_fetch(Decode *_this, int is_taken, vaddr_t jpc) {
   }
 }
 
+static Decode ex = {};
+
 void tcache_flush() {
   tc_idx = 0;
   bb_idx = 0;
@@ -157,6 +159,7 @@ void tcache_flush() {
   }
   tcache_bb_pool[TCACHE_BB_SIZE - 1].list_next = NULL;
   tcache_bb_freelist = &tcache_bb_pool[0];
+  IFDEF(CONFIG_RISCV_JIT, ex.tnext = NULL);
 }
 
 enum { TCACHE_BB_BUILDING, TCACHE_RUNNING };
@@ -240,13 +243,49 @@ full:
   longjmp_context(NEMU_EXEC_AGAIN);
 }
 
-static Decode ex = {};
-
 void tcache_handle_exception(vaddr_t jpc) {
   tcache_bb_fetch(&ex, true, jpc);
   save_globals(ex.tnext);
   tcache_state = TCACHE_RUNNING;
 }
+
+#ifdef CONFIG_RISCV_JIT
+bool tcache_is_running(void) {
+  return tcache_state == TCACHE_RUNNING;
+}
+
+static bool tcache_bb_has_headroom(int need) {
+  Decode *p = tcache_bb_freelist;
+  for (int i = 0; i < need; ++i) {
+    if (p == NULL) return false;
+    p = p->tnext;
+  }
+  return p != NULL;
+}
+
+Decode *tcache_enter_pc(vaddr_t pc) {
+  if (bb_now != NULL) {
+    tc_idx = (int)(bb_now - tcache_pool);
+    bb_now = bb_now_record = NULL;
+  }
+  if (ex.tnext != NULL &&
+      (uintptr_t)ex.tnext - (uintptr_t)tcache_bb_pool < sizeof(tcache_bb_pool)) {
+    tcache_bb_free(ex.tnext);
+    ex.tnext = NULL;
+  }
+  if (!tcache_bb_has_headroom(8)) {
+    tcache_flush();
+  }
+  bb_t *bb = bb_find(pc);
+  if (bb != NULL) {
+    save_globals(bb->s);
+    tcache_state = TCACHE_RUNNING;
+    return bb->s;
+  }
+  tcache_handle_exception(pc);
+  return ex.tnext;
+}
+#endif
 
 Decode* tcache_handle_flush(vaddr_t snpc) {
   tcache_flush();
