@@ -32,6 +32,8 @@ void jit_on_satp_write(void);     /* SATP write: flush JIT-TLB while keeping key
 /* Returns: 0 = not handled (stay in interpreter), 1 = executed native instructions. */
 int jit_try_execute(int *n_remain, bool allow_jit);
 void jit_log_stats(void);
+const uint8_t *jit_rvv_load_pointer(vaddr_t raw_addr, unsigned size);
+uint8_t *jit_rvv_store_pointer(vaddr_t raw_addr, unsigned size);
 #else
 static inline void jit_init(void) {}
 static inline void jit_set_enabled(bool enabled) { (void)enabled; }

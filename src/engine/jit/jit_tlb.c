@@ -16,6 +16,7 @@
 
 #include "jit_internal.h"
 #include <isa.h>
+#include <memory/cmo_write_watch.h>
 #include <memory/paddr.h>
 #include <memory/store_log_hash.h>
 #include "../../isa/riscv64/local-include/csr.h"
@@ -240,6 +241,10 @@ bool jit_tlb_prepare_context(JitMemoryContext *context, uint8_t mask_shift) {
 #ifdef CONFIG_RV_CFI
   if (cpu.shadow_stack_access || cpu.cbo_access) return false;
 #endif
+#ifdef CMO_WRITE_WATCH
+  /* Fall back to interpreter/hosttlb_write while any CBO.INVAL line is watched. */
+  if (unlikely(cmo_write_watch_filter != 0)) return false;
+#endif
 
   if (satp->mode == SATP_MODE_Sv39) {
     context->canonical_shift = 25;
@@ -348,5 +353,59 @@ bool jit_tlb_refill_from_hosttlb(const JitMemoryContext *context, vaddr_t effect
   l2->gen = jit_l2_gen[bank];
   return true;
 }
+
+#ifdef CONFIG_RVV
+#ifdef CONFIG_PERF_OPT_SHARE
+extern bool isa_hosttlb_check(int type);
+#endif
+
+/* Direct host RAM pointer lookup for single-page RVV unit-stride loads/stores via
+ * L1/L2 JIT-TLB; returns NULL on cross-page, non-RAM, or ineligible context. */
+static uint8_t *jit_rvv_try_ptr(vaddr_t raw_addr, unsigned size, bool is_write) {
+  if (unlikely(!jit_is_enabled || size == 0 || size > PAGE_SIZE)) return NULL;
+#ifdef CMO_WRITE_WATCH
+  if (is_write && unlikely(cmo_write_watch_filter != 0)) return NULL;
+#endif
+  uint8_t mask_shift = jit_tlb_current_mask_shift();
+  JitMemoryContext ctx;
+  if (unlikely(!jit_tlb_prepare_context(&ctx, mask_shift))) return NULL;
+  if (is_write && unlikely(ctx.write_table == NULL)) return NULL;
+
+  vaddr_t addr = (vaddr_t)((int64_t)(raw_addr << mask_shift) >> mask_shift);
+  if (unlikely((vaddr_t)((int64_t)(addr << ctx.canonical_shift) >> ctx.canonical_shift) != addr))
+    return NULL;
+  if (unlikely((addr & PAGE_MASK) > PAGE_SIZE - size)) return NULL;
+
+  const JitHostTLBEntry *table = is_write ? ctx.write_table : ctx.table;
+  vaddr_t tag = addr & ~(vaddr_t)PAGE_MASK;
+  const JitHostTLBEntry *e = &table[jit_tlb_idx(tag)];
+  uint8_t *haddr = NULL;
+  if (likely(e->tag == tag)) {
+    haddr = e->offset + addr;
+  } else if (jit_tlb_l2_lookup(&ctx, addr, is_write, &haddr)) {
+    /* L2 hit refilled L1 */
+  } else {
+#ifdef CONFIG_PERF_OPT_SHARE
+    if (!isa_hosttlb_check(is_write ? MEM_TYPE_WRITE : MEM_TYPE_READ)) return NULL;
+#endif
+    if (!jit_tlb_refill_from_hosttlb(&ctx, addr, is_write)) return NULL;
+    e = &table[jit_tlb_idx(tag)];
+    if (unlikely(e->tag != tag)) return NULL;
+    haddr = e->offset + addr;
+  }
+
+  uintptr_t hp = (uintptr_t)haddr;
+  if (unlikely(hp < ctx.ram_base || hp > ctx.ram_end - size)) return NULL;
+  return haddr;
+}
+
+const uint8_t *jit_rvv_load_pointer(vaddr_t raw_addr, unsigned size) {
+  return jit_rvv_try_ptr(raw_addr, size, false);
+}
+
+uint8_t *jit_rvv_store_pointer(vaddr_t raw_addr, unsigned size) {
+  return jit_rvv_try_ptr(raw_addr, size, true);
+}
+#endif
 
 #endif
