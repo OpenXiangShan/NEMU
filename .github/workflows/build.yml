@@ -2,6 +2,12 @@ name: Build
 
 on:
   workflow_call:
+    inputs:
+      resources-cache-key:
+        description: 'Optional actions/cache key for pre-cloned resource/ repositories'
+        required: false
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       ref:
@@ -28,6 +34,12 @@ jobs:
       with:
         fetch-depth: 0
         ref: ${{ github.event.inputs.ref || github.ref }}
+
+    - name: Restore caches
+      if: inputs.resources-cache-key != ''
+      uses: ./.github/actions/restore-caches
+      with:
+        resources-key: ${{ inputs.resources-cache-key }}
 
     - name: Setup env
       run: |
