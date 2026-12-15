@@ -23,6 +23,9 @@
 #ifdef CONFIG_RV_AME
 #include <ame/mstore.h>
 #include <ame/raw-fp4.h>
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+#include <ame/matrix_page_check.h>
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
 #endif
 #include <memory/paddr.h>
 #include <memory/store_queue_wrapper.h>
@@ -105,7 +108,17 @@ static inline word_t pmem_read(paddr_t addr, int len) {
 #ifdef CONFIG_RV_AME
 static inline void pmem_dispatch_matrix_read(paddr_t base, paddr_t stride,
                                              int row, int column, int msew, bool transpose,
-                                             char m_name, int mreg_id) {
+                                             char m_name, int mreg_id
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+                                             , const matrix_page_check_t *check
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
+                                             ) {
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+  (void)check;
+#if defined(CONFIG_SHARE_REF) && defined(CONFIG_DIFFTEST_AMU_CTRL)
+  if (check != NULL) ame_matrix_page_check_pending_enqueue(check);
+#endif // CONFIG_SHARE_REF && CONFIG_DIFFTEST_AMU_CTRL
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
 #ifdef CONFIG_MEMORY_REGION_ANALYSIS
   analysis_memory_commit(base);
 #endif // CONFIG_MEMORY_REGION_ANALYSIS
@@ -127,7 +140,15 @@ static inline void pmem_dispatch_matrix_read(paddr_t base, paddr_t stride,
   );
 #endif // CONFIG_SHARE_CTRL
 #ifndef CONFIG_SHARE_REF
-  pmem_read_matrix(base, stride, row, column, msew, transpose, m_name, mreg_id);
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+  if (check != NULL) {
+    ame_matrix_page_check_execute_read(row, column, msew, transpose, mreg_id,
+                                       check->segments, check->nr_segments);
+  } else
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
+  {
+    pmem_read_matrix(base, stride, row, column, msew, transpose, m_name, mreg_id);
+  }
 #endif // CONFIG_SHARE_REF
 }
 #endif // CONFIG_RV_AME
@@ -161,7 +182,17 @@ static inline void pmem_write(paddr_t addr, int len, word_t data, int cross_page
 #ifdef CONFIG_RV_AME
 static inline void pmem_dispatch_matrix_write(paddr_t base, paddr_t stride,
                                               int row, int column, int msew, bool transpose,
-                                              char m_name, int mreg_id) {
+                                              char m_name, int mreg_id
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+                                              , const matrix_page_check_t *check
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
+                                              ) {
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+  (void)check;
+#if defined(CONFIG_SHARE_REF) && defined(CONFIG_DIFFTEST_AMU_CTRL)
+  if (check != NULL) ame_matrix_page_check_pending_enqueue(check);
+#endif // CONFIG_SHARE_REF && CONFIG_DIFFTEST_AMU_CTRL
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
 #ifdef CONFIG_DIFFTEST_STORE_COMMIT
   matrix_store_commit_queue_push(base, stride, row, column, msew, transpose);
 #endif // CONFIG_DIFFTEST_STORE_COMMIT
@@ -185,7 +216,15 @@ static inline void pmem_dispatch_matrix_write(paddr_t base, paddr_t stride,
   analysis_memory_commit(base);
 #endif // CONFIG_MEMORY_REGION_ANALYSIS
 #ifndef CONFIG_SHARE_REF
-  pmem_write_matrix(base, stride, row, column, msew, transpose, m_name, mreg_id);
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+  if (check != NULL) {
+    ame_matrix_page_check_execute_write(row, column, msew, transpose, mreg_id,
+                                        check->segments, check->nr_segments);
+  } else
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
+  {
+    pmem_write_matrix(base, stride, row, column, msew, transpose, m_name, mreg_id);
+  }
 #endif // CONFIG_SHARE_REF
 }
 #endif // CONFIG_RV_AME
@@ -471,6 +510,7 @@ word_t paddr_read(paddr_t addr, int len, int type, int trap_type, int mode, vadd
 }
 
 #ifdef CONFIG_RV_AME
+#ifndef CONFIG_AME_MATRIX_PAGE_CHECK
 void paddr_read_matrix(paddr_t base, paddr_t stride,
                         int row, int column, int msew, bool transpose,
                         int mode, vaddr_t vbase, char m_name, int mreg_id) {
@@ -542,7 +582,110 @@ void paddr_read_matrix(paddr_t base, paddr_t stride,
   }
 #endif // CONFIG_SHARE
 }
-#endif
+#else
+static inline __attribute__((always_inline)) void paddr_read_matrix_impl(
+    paddr_t base, paddr_t stride, int row, int column, int msew,
+    bool transpose, int mode, vaddr_t vbase, char m_name, int mreg_id
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+    , const matrix_page_check_t *check
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
+    ) {
+  __attribute__((unused)) int cross_page_load = (mode & CROSS_PAGE_LD_FLAG) != 0;
+  mode &= ~CROSS_PAGE_LD_FLAG;
+
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+  if (check != NULL) {
+    Assert(base == check->base_paddr, "matrix page-check base mismatch");
+  } else
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
+  if (!check_paddr(base, matrix_row_bytes(1, msew), MEM_TYPE_MATRIX_READ,
+                   MEM_TYPE_MATRIX_READ, mode, vbase)) {
+    // TODO: do something here?
+    return;
+  }
+
+#ifdef CONFIG_AME_MEM_ACCESS_CHECK
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+  if (check == NULL && likely(in_pmem(base))) {
+#else
+  if (likely(in_pmem(base))) {
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
+    // Check in instruction order, before enqueueing a deferred REF AMU load.
+    // Later stores/fences must not affect this load's visibility diagnosis.
+    svstore_queue_check_matrix_addr_conflict(base, stride, row, column, msew,
+                                             transpose, prev_s->pc, vbase);
+  }
+#endif // CONFIG_AME_MEM_ACCESS_CHECK
+
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+  const bool checked = check != NULL;
+#else
+  const bool checked = false;
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
+  if (checked || likely(in_pmem(base))) {
+    pmem_dispatch_matrix_read(base, stride, row, column, msew, transpose,
+                              m_name, mreg_id
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+                              , check
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
+                              );
+#ifdef CONFIG_SHARE
+    if (dynamic_config.debug_difftest) {
+      fprintf(stderr, "[NEMU] paddr matrix read base:" FMT_PADDR
+                      ", stride:" FMT_PADDR "\n"
+                      "       row:%d, column:%d, msew:%d, transpose:%d\n",
+              base, stride, row, column, msew, transpose);
+    }
+#endif // CONFIG_SHARE
+    return;
+  }
+
+#if !defined(CONFIG_SHARE) || defined(CONFIG_HAS_FLASH)
+  if (likely(is_in_mmio(base))) {
+#ifdef CONFIG_ENABLE_CONFIG_MMIO_SPACE
+    if (!mmio_is_real_device(base)) {
+      raise_read_access_fault(MEM_TYPE_MATRIX_READ, vbase);
+      return;
+    }
+#endif // CONFIG_ENABLE_CONFIG_MMIO_SPACE
+    // TODO: MMIO matrix read
+    assert(false);
+    return;
+  }
+#endif // !CONFIG_SHARE || CONFIG_HAS_FLASH
+
+#ifdef CONFIG_SHARE
+  if (dynamic_config.ignore_illegal_mem_access) {
+    return;
+  }
+  Logm("ERROR: invalid mem read from paddr " FMT_PADDR
+       ", NEMU raise access exception\n", base);
+#endif // CONFIG_SHARE
+  raise_read_access_fault(MEM_TYPE_MATRIX_READ, vbase);
+}
+
+void paddr_read_matrix(paddr_t base, paddr_t stride, int row, int column,
+                       int msew, bool transpose, int mode, vaddr_t vbase,
+                       char m_name, int mreg_id) {
+  paddr_read_matrix_impl(base, stride, row, column, msew, transpose, mode,
+                         vbase, m_name, mreg_id
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+                         , NULL
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
+                         );
+}
+
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+void paddr_read_matrix_checked(
+    paddr_t base, paddr_t stride, int row, int column, int msew,
+    bool transpose, vaddr_t vbase, char m_name, int mreg_id,
+    const matrix_page_check_t *check) {
+  paddr_read_matrix_impl(base, stride, row, column, msew, transpose,
+                         cpu.mode, vbase, m_name, mreg_id, check);
+}
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
+#endif // !CONFIG_AME_MATRIX_PAGE_CHECK
+#endif // CONFIG_RV_AME
 
 #ifdef CONFIG_RV_MBMC
 word_t bitmap_read(paddr_t addr, int type, int mode) {
@@ -551,17 +694,39 @@ word_t bitmap_read(paddr_t addr, int type, int mode) {
 #endif
 
 #ifdef CONFIG_STORE_LOG
+#ifdef CONFIG_RV_AME
+static inline uint8_t *matrix_store_log_data(matrix_store_log_t *matrix) {
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+  return (uint8_t *)(matrix->segments + matrix->nr_segments);
+#else
+  return matrix->data;
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
+}
+#endif // CONFIG_RV_AME
+
 static void pmem_restore_store_log_entry(store_log_t log) {
 #ifdef CONFIG_RV_AME
   if (log.is_matrix) {
-    const matrix_store_log_t *matrix = log.matrix;
+    matrix_store_log_t *matrix = log.matrix;
+    const uint8_t *data = matrix_store_log_data(matrix);
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+    if (matrix->nr_segments != 0) {
+      for (size_t i = 0; i < matrix->nr_segments; ++i) {
+        const matrix_store_segment_t *segment = &matrix->segments[i];
+        memcpy(guest_to_host(segment->paddr), data, segment->len);
+        data += segment->len;
+      }
+      return;
+    }
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
+
     const size_t bytes = matrix->rows * matrix->row_bytes;
     if (matrix->rows == 1 || matrix->stride == matrix->row_bytes) {
-      memcpy(guest_to_host(log.addr), matrix->data, bytes);
+      memcpy(guest_to_host(log.addr), data, bytes);
     } else {
       for (size_t r = 0; r < matrix->rows; ++r) {
         memcpy(guest_to_host(log.addr + (paddr_t)r * matrix->stride),
-               matrix->data + r * matrix->row_bytes, matrix->row_bytes);
+               data + r * matrix->row_bytes, matrix->row_bytes);
       }
     }
     return;
@@ -652,6 +817,18 @@ void pmem_read_matrix(paddr_t base, paddr_t stride,
   host_read_matrix(guest_to_host(base), stride, row, column, msew, transpose, m_name, mreg_id);
 }
 
+#if defined(CONFIG_AME_MATRIX_PAGE_CHECK)
+word_t paddr_read_matrix_segment(paddr_t addr, int len) {
+  assert(in_pmem(addr));
+  return pmem_read(addr, len);
+}
+
+void paddr_write_matrix_segment(paddr_t addr, int len, word_t data) {
+  assert(in_pmem(addr));
+  host_write(guest_to_host(addr), len, data);
+}
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
+
 #ifdef CONFIG_STORE_LOG
 static void pmem_record_matrix_store(paddr_t base, paddr_t stride,
                                      int row, int column, int msew, bool transpose) {
@@ -674,12 +851,16 @@ static void pmem_record_matrix_store(paddr_t base, paddr_t stride,
   matrix->stride = stride;
   matrix->rows = rows;
   matrix->row_bytes = row_bytes;
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+  matrix->nr_segments = 0;
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
 
+  uint8_t *data = matrix_store_log_data(matrix);
   if (rows == 1 || stride == row_bytes) {
-    memcpy(matrix->data, guest_to_host(base), bytes);
+    memcpy(data, guest_to_host(base), bytes);
   } else {
     for (size_t r = 0; r < rows; ++r) {
-      memcpy(matrix->data + r * row_bytes,
+      memcpy(data + r * row_bytes,
              guest_to_host(base + (paddr_t)r * stride), row_bytes);
     }
   }
@@ -700,6 +881,74 @@ static void pmem_record_matrix_store(paddr_t base, paddr_t stride,
 #endif // CONFIG_LIGHTQS
 }
 #endif // CONFIG_STORE_LOG
+
+#if defined(CONFIG_AME_MATRIX_PAGE_CHECK)
+void pmem_record_matrix_store_segments(
+    const matrix_page_segment_t *segments, size_t nr_segments) {
+#ifdef CONFIG_STORE_LOG
+#ifndef CONFIG_LIGHTQS
+  if (!dynamic_config.enable_store_log) {
+    return;
+  }
+#endif // CONFIG_LIGHTQS
+  if (nr_segments == 0) {
+    return;
+  }
+
+  size_t bytes = 0;
+  for (size_t i = 0; i < nr_segments; ++i) {
+    Assert(segments[i].len != 0, "zero matrix segment in store log");
+    Assert((uint64_t)(segments[i].len - 1) <=
+               UINT64_MAX - (uint64_t)segments[i].paddr,
+           "matrix store segment address overflow");
+    paddr_t last = segments[i].paddr + (paddr_t)segments[i].len - 1;
+    Assert(in_pmem(segments[i].paddr) && in_pmem(last),
+           "matrix store segment is outside PMEM");
+    Assert(segments[i].len <= SIZE_MAX - bytes,
+           "matrix store log size overflow");
+    bytes += segments[i].len;
+  }
+  Assert(nr_segments <=
+             (SIZE_MAX - sizeof(matrix_store_log_t)) /
+                 sizeof(matrix_store_segment_t),
+         "matrix store log segment count overflow");
+  const size_t metadata = nr_segments * sizeof(matrix_store_segment_t);
+  Assert(bytes <= SIZE_MAX - sizeof(matrix_store_log_t) - metadata,
+         "matrix store log allocation size overflow");
+  matrix_store_log_t *matrix =
+      malloc(sizeof(*matrix) + metadata + bytes);
+  assert(matrix != NULL);
+  matrix->ref_count = 0;
+  matrix->stride = 0;
+  matrix->rows = 0;
+  matrix->row_bytes = 0;
+  matrix->nr_segments = nr_segments;
+
+  uint8_t *data = matrix_store_log_data(matrix);
+  for (size_t i = 0; i < nr_segments; ++i) {
+    matrix->segments[i].paddr = segments[i].paddr;
+    matrix->segments[i].len = segments[i].len;
+    memcpy(data, guest_to_host(segments[i].paddr), segments[i].len);
+    data += segments[i].len;
+  }
+
+  store_log_t log = {
+#ifdef CONFIG_LIGHTQS
+    .inst_cnt = g_nr_guest_instr,
+#endif // CONFIG_LIGHTQS
+    .addr = segments[0].paddr,
+    .is_matrix = true,
+    .matrix = matrix
+  };
+  store_log_stack_push(log);
+#ifdef CONFIG_LIGHTQS
+  if (g_nr_guest_instr >= spec_log_begin) {
+    spec_store_log_stack_push(log);
+  }
+#endif // CONFIG_LIGHTQS
+#endif // CONFIG_STORE_LOG
+}
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
 
 void pmem_write_matrix(paddr_t base, paddr_t stride,
                        int row, int column, int msew, bool transpose,
@@ -793,6 +1042,7 @@ void paddr_write(paddr_t addr, int len, word_t data, int mode, vaddr_t vaddr) {
 }
 
 #ifdef CONFIG_RV_AME
+#ifndef CONFIG_AME_MATRIX_PAGE_CHECK
 void paddr_write_matrix(paddr_t base, paddr_t stride,
                         int row, int column, int msew, bool transpose,
                         int mode, vaddr_t vbase, char m_name, int mreg_id) {
@@ -849,6 +1099,89 @@ void paddr_write_matrix(paddr_t base, paddr_t stride,
   }
 #endif // CONFIG_SHARE
 }
+#else
+static inline __attribute__((always_inline)) void paddr_write_matrix_impl(
+    paddr_t base, paddr_t stride, int row, int column, int msew,
+    bool transpose, int mode, vaddr_t vbase, char m_name, int mreg_id
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+    , const matrix_page_check_t *check
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
+    ) {
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+  if (check != NULL) {
+    Assert(base == check->base_paddr, "matrix page-check base mismatch");
+  } else
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
+  if (!check_paddr(base, matrix_row_bytes(1, msew), MEM_TYPE_MATRIX_WRITE,
+                   MEM_TYPE_MATRIX_WRITE, mode, vbase)) {
+    return;
+  }
+
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+  const bool checked = check != NULL;
+#else
+  const bool checked = false;
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
+  if (checked || likely(in_pmem(base))) {
+#ifdef CONFIG_SHARE
+    if (dynamic_config.debug_difftest) {
+      fprintf(stderr, "[NEMU] paddr matrix write base:" FMT_PADDR
+                      ", stride:" FMT_PADDR "\n"
+                      "       row:%d, column:%d, msew:%d, transpose:%d\n",
+              base, stride, row, column, msew, transpose);
+    }
+#endif // CONFIG_SHARE
+    pmem_dispatch_matrix_write(base, stride, row, column, msew, transpose,
+                              m_name, mreg_id
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+                              , check
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
+                              );
+    return;
+  }
+
+  if (likely(is_in_mmio(base))) {
+#ifdef CONFIG_ENABLE_CONFIG_MMIO_SPACE
+    if (!mmio_is_real_device(base)) {
+      raise_access_fault(EX_SAF, vbase);
+      return;
+    }
+#endif // CONFIG_ENABLE_CONFIG_MMIO_SPACE
+    // TODO: MMIO matrix write
+    assert(false);
+    return;
+  }
+#ifdef CONFIG_SHARE
+  if (dynamic_config.ignore_illegal_mem_access) {
+    return;
+  }
+  printf("ERROR: invalid mem matrix write to paddr " FMT_PADDR
+         ", NEMU raise access exception\n", base);
+#endif // CONFIG_SHARE
+  raise_access_fault(EX_SAF, vbase);
+}
+
+void paddr_write_matrix(paddr_t base, paddr_t stride, int row, int column,
+                        int msew, bool transpose, int mode, vaddr_t vbase,
+                        char m_name, int mreg_id) {
+  paddr_write_matrix_impl(base, stride, row, column, msew, transpose, mode,
+                          vbase, m_name, mreg_id
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+                          , NULL
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
+                          );
+}
+
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+void paddr_write_matrix_checked(
+    paddr_t base, paddr_t stride, int row, int column, int msew,
+    bool transpose, vaddr_t vbase, char m_name, int mreg_id,
+    const matrix_page_check_t *check) {
+  paddr_write_matrix_impl(base, stride, row, column, msew, transpose,
+                          cpu.mode, vbase, m_name, mreg_id, check);
+}
+#endif // CONFIG_AME_MATRIX_PAGE_CHECK
+#endif // !CONFIG_AME_MATRIX_PAGE_CHECK
 #endif // CONFIG_RV_AME
 
 #ifdef CONFIG_MEMORY_REGION_ANALYSIS
