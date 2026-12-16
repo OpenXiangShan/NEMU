@@ -116,6 +116,8 @@ def_rtl(amo_slow_path, rtlreg_t *dest, const rtlreg_t *src1, const rtlreg_t *src
       if (width == 16) longjmp_exception(EX_II);
       break;
     case 0b00010: // lr
+      if (rs2 != 0) longjmp_exception(EX_II);
+      // fall through
     case 0b00011: // sc
       if (width < 4 || width == 16) longjmp_exception(EX_II);
       break;
