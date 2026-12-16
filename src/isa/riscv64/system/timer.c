@@ -54,12 +54,18 @@ uint64_t get_htime() {
 }
 #endif // CONFIG_RVH
 
+#ifdef CONFIG_CLINT_LOCAL_TIMER_INTERRUPT
+bool riscv64_mtip_pending(void) {
+  return get_mtime() >= mtimecmp->val;
+}
+#endif
+
 static word_t riscv_timer_interrupt_pending() {
 #ifdef CONFIG_CLINT_LOCAL_TIMER_INTERRUPT
   mip_t tmp_mip;
   tmp_mip.val = 0;
 
-  tmp_mip.mtip = (get_mtime() >= mtimecmp->val);
+  tmp_mip.mtip = riscv64_mtip_pending();
 
   #ifdef CONFIG_RV_SSTC
     tmp_mip.stip = (get_mtime() >= stimecmp->val) && menvcfg->stce;

@@ -560,6 +560,10 @@ enum { OP_OR = 0, OP_AND, OP_XOR, OP_ADD = 4 };
 enum { ELP_NO_LP_EXPECTED = 0, ELP_LP_EXPECTED = 1 };
 #endif
 
+#ifdef CONFIG_CLINT_LOCAL_TIMER_INTERRUPT
+bool riscv64_mtip_pending(void);
+#endif
+void csr_prepare(void);
 int get_data_mmu_state();
 #ifdef CONFIG_RVH
 int get_hyperinst_mmu_state();
