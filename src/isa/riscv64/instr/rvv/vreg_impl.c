@@ -125,25 +125,39 @@ int get_idx(uint64_t reg, int idx, uint64_t vsew) {
 
 void isa_misalign_vreg_check(uint64_t reg, uint64_t vlmul, int needAlign) {
   if (needAlign && vlmul < 4) {
-    if (reg % (1 << vlmul) != 0) {
+    if (reg & ((UINT64_C(1) << vlmul) - 1)) {
       Loge("vector register group misaligned happen: reg:x%lu vlmul:0x%lx needAlign:%d", reg, vlmul, needAlign);
       longjmp_exception(EX_II);
     }
   }
 }
 
+/* A lane can cross into the next vector register of its group. The
+ * register-file byte view preserves this layout without a division. */
+static inline unsigned char *vreg_lane(uint64_t reg, int idx, unsigned width) {
+  _Static_assert(sizeof(cpu.vr[0]) == VLEN / 8, "vector register padding");
+  const uint64_t offset = reg * sizeof(cpu.vr[0]) + (uint64_t)(unsigned)idx * width;
+  assert(reg < 32 && idx >= 0 && offset <= sizeof(cpu.vr) - width);
+  return (unsigned char *)&cpu.vr + offset;
+}
+
 void get_vreg(uint64_t reg, int idx, rtlreg_t *dst, uint64_t vsew, uint64_t vlmul, int is_signed, int needAlign) {
   Assert(vlmul != 4, "vlmul = 4 is reserved\n");
   Assert(vsew <= 3, "vsew should be less than 4\n");
   isa_misalign_vreg_check(reg, vlmul, needAlign);
-  int new_reg = get_reg(reg, idx, vsew);
-  int new_idx = get_idx(reg, idx, vsew);
+  const unsigned char *lane = vreg_lane(reg, idx, 1u << vsew);
+#define READ_LANE(n) do { \
+    uint##n##_t value; \
+    __builtin_memcpy(&value, lane, sizeof(value)); \
+    *dst = is_signed ? (uint64_t)(int64_t)(int##n##_t)value : value; \
+  } while (0)
   switch (vsew) {
-    case 0 : *dst = is_signed ? (int64_t)(int8_t )vreg_b(new_reg, new_idx) : vreg_b(new_reg, new_idx); break;
-    case 1 : *dst = is_signed ? (int64_t)(int16_t)vreg_s(new_reg, new_idx) : vreg_s(new_reg, new_idx); break;
-    case 2 : *dst = is_signed ? (int64_t)(int32_t)vreg_i(new_reg, new_idx) : vreg_i(new_reg, new_idx); break;
-    case 3 : *dst = is_signed ? (int64_t)         vreg_l(new_reg, new_idx) : vreg_l(new_reg, new_idx); break;
+    case 0: READ_LANE(8); break;
+    case 1: READ_LANE(16); break;
+    case 2: READ_LANE(32); break;
+    case 3: READ_LANE(64); break;
   }
+#undef READ_LANE
 }
 
 void get_vreg_with_addr(uint64_t reg, int idx, rtlreg_t *dst, uint64_t vsew, uint64_t vlmul, int is_signed, int needAlign, void **addr) {
@@ -179,21 +193,18 @@ void set_vreg(uint64_t reg, int idx, rtlreg_t src, uint64_t vsew, uint64_t vlmul
   Assert(vlmul != 4, "vlmul = 4 is reserved\n");
   Assert(vsew <= 3, "vsew should be less than 4\n");
   isa_misalign_vreg_check(reg, vlmul, needAlign);
-  int new_reg = get_reg(reg, idx, vsew);
-  int new_idx = get_idx(reg, idx, vsew);
-
+  unsigned char *lane = vreg_lane(reg, idx, 1u << vsew);
+#define WRITE_LANE(n) do { \
+    const uint##n##_t value = src; \
+    __builtin_memcpy(lane, &value, sizeof(value)); \
+  } while (0)
   switch (vsew) {
-    case 0 : src = src & 0xff; break;
-    case 1 : src = src & 0xffff; break;
-    case 2 : src = src & 0xffffffff; break;
-    case 3 : src = src & 0xffffffffffffffff; break;
+    case 0: WRITE_LANE(8); break;
+    case 1: WRITE_LANE(16); break;
+    case 2: WRITE_LANE(32); break;
+    case 3: WRITE_LANE(64); break;
   }
-  switch (vsew) {
-    case 0 : vreg_b(new_reg, new_idx) = (uint8_t  )src; break;
-    case 1 : vreg_s(new_reg, new_idx) = (uint16_t )src; break;
-    case 2 : vreg_i(new_reg, new_idx) = (uint32_t )src; break;
-    case 3 : vreg_l(new_reg, new_idx) = (uint64_t )src; break;
-  }
+#undef WRITE_LANE
 }
 
 #ifdef CONFIG_MULTICORE_DIFF
