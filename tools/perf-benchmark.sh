@@ -34,6 +34,7 @@ build_only=false
 skip_build=false
 dr_only=false
 native_only=false
+enable_jit=false
 native_repeats=""
 dr_jobs=""
 defconfig_patch=""
@@ -67,6 +68,7 @@ Options:
   --skip-build          Reuse an already-built binary without rebuilding.
   --dr-only             Run only DynamoRIO instruction counting (skip native runs).
   --native-only         Run only native throughput measurements (skip DynamoRIO).
+  --jit                 Enable CONFIG_RISCV_JIT=y (and NEMU_JIT=1) for this build.
   --repeats N           Native repetitions per workload (default: 1; 3 with --native-only).
   --dr-jobs N           Parallel workers for DynamoRIO runs (default: nproc).
   --defconfig-patch FILE
@@ -167,6 +169,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --native-only)
       native_only=true
+      shift
+      ;;
+    --jit)
+      enable_jit=true
       shift
       ;;
     --repeats)
@@ -327,10 +333,18 @@ PERF_CC_OPT_FLAGS="-march=x86-64-v3 -mtune=generic -ftree-vectorize"
 
 configure_perf_flags() {
   sed -i 's/CONFIG_CC_NATIVE_ARCH=y/# CONFIG_CC_NATIVE_ARCH is not set/g' .config
+  if [ "$enable_jit" = true ]; then
+    sed -i 's/^# CONFIG_RISCV_JIT is not set/CONFIG_RISCV_JIT=y/' .config
+    grep -qx 'CONFIG_RISCV_JIT=y' .config || echo 'CONFIG_RISCV_JIT=y' >> .config
+  fi
   # Re-sync include/config/auto.conf so Makefile observes disabled CONFIG_CC_NATIVE_ARCH.
   ./tools/kconfig/build/conf -s --syncconfig Kconfig
   if grep -qx 'CONFIG_CC_NATIVE_ARCH=y' include/config/auto.conf; then
     echo "Failed to disable CONFIG_CC_NATIVE_ARCH in include/config/auto.conf" >&2
+    exit 1
+  fi
+  if [ "$enable_jit" = true ] && ! grep -qx 'CONFIG_RISCV_JIT=y' include/config/auto.conf; then
+    echo "Failed to enable CONFIG_RISCV_JIT in include/config/auto.conf" >&2
     exit 1
   fi
 }

@@ -35,12 +35,24 @@ typedef struct {
   uint64_t generation;
 } HostTLBEntry;
 
+#ifdef CONFIG_PERF_OPT_SHARE
+static HostTLBEntry hosttlb_banks[2][HOSTTLB_SIZE * 3];
+static uint64_t hosttlb_gen[2] = { 1, 1 };
+static int hosttlb_cur_bank = 0;
+static uint64_t hosttlb_generation = 1;
+// dummy_hosttlb_translate assumes that write tlb is right after read tlb by 1*HOSTTLB_SIZE
+static HostTLBEntry *hosttlb = &hosttlb_banks[0][0];
+static HostTLBEntry *hostrtlb = &hosttlb_banks[0][0];
+static HostTLBEntry *hostwtlb = &hosttlb_banks[0][HOSTTLB_SIZE];
+static HostTLBEntry *hostxtlb = &hosttlb_banks[0][HOSTTLB_SIZE * 2];
+#else
 static HostTLBEntry hosttlb[HOSTTLB_SIZE * 3];
 static uint64_t hosttlb_generation = 1;
 // dummy_hosttlb_translate assumes that write tlb is right after read tlb by 1*HOSTTLB_SIZE
 static HostTLBEntry* const hostrtlb = &hosttlb[0];
 static HostTLBEntry* const hostwtlb = &hosttlb[HOSTTLB_SIZE];
 static HostTLBEntry* const hostxtlb = &hosttlb[HOSTTLB_SIZE * 2];
+#endif
 
 static inline vaddr_t hosttlb_vpn(vaddr_t vaddr) {
   return (vaddr >> PAGE_SHIFT);
@@ -50,15 +62,45 @@ static inline int hosttlb_idx(vaddr_t vaddr) {
   return (hosttlb_vpn(vaddr) % HOSTTLB_SIZE);
 }
 
+#ifdef CONFIG_PERF_OPT_SHARE
+void hosttlb_select_bank(int bank) {
+  bank = bank ? 1 : 0;
+  if (unlikely(hosttlb_cur_bank != bank)) {
+    hosttlb_cur_bank = bank;
+    hosttlb = &hosttlb_banks[bank][0];
+    hostrtlb = &hosttlb_banks[bank][0];
+    hostwtlb = &hosttlb_banks[bank][HOSTTLB_SIZE];
+    hostxtlb = &hosttlb_banks[bank][HOSTTLB_SIZE * 2];
+    hosttlb_generation = hosttlb_gen[bank];
+  }
+}
+
+void hosttlb_flush_bank(int bank) {
+  bank = bank ? 1 : 0;
+  if (unlikely(++hosttlb_gen[bank] == 0)) {
+    memset(hosttlb_banks[bank], 0, sizeof(hosttlb_banks[bank]));
+    hosttlb_gen[bank] = 1;
+  }
+  if (hosttlb_cur_bank == bank) {
+    hosttlb_generation = hosttlb_gen[bank];
+  }
+}
+#endif
+
 void hosttlb_flush(vaddr_t vaddr) {
   Logm("hosttlb_flush " FMT_WORD, vaddr);
   // HostTLB entries are keyed by 4 KiB VPNs but do not retain the page-table
   // leaf size. An address-specific SFENCE.VMA must also invalidate sibling
   // entries derived from a superpage translation, so flush conservatively.
+#ifdef CONFIG_PERF_OPT_SHARE
+  hosttlb_flush_bank(0);
+  hosttlb_flush_bank(1);
+#else
   if (unlikely(++hosttlb_generation == 0)) {
     memset(hosttlb, 0, sizeof(hosttlb));
     hosttlb_generation = 1;
   }
+#endif
 }
 
 void hosttlb_init() {
@@ -67,7 +109,11 @@ void hosttlb_init() {
 
 static inline bool hosttlb_cacheable(int type) {
 #ifdef CONFIG_PERF_OPT_SHARE
-  return isa_hosttlb_check(type);
+  extern bool hosttlb_fast_data_ok;
+  extern bool hosttlb_fast_ifetch_ok;
+  return (type == MEM_TYPE_IFETCH ? hosttlb_fast_ifetch_ok : hosttlb_fast_data_ok) &&
+         !cpu.amo && !cpu.guided_exec &&
+         !MUXDEF(CONFIG_RV_CFI, cpu.shadow_stack_access || cpu.cbo_access, false);
 #else
   return true;
 #endif
@@ -198,7 +244,7 @@ word_t hosttlb_read(struct Decode *s, vaddr_t vaddr, int len, int type, int trap
   if (type == MEM_TYPE_READ_EXEC || !hosttlb_cacheable(trap_type)) {
     return hosttlb_read_slowpath(s, vaddr, len, type, trap_type);
   }
-#ifdef CONFIG_RVH
+#if defined(CONFIG_RVH) && !defined(CONFIG_PERF_OPT_SHARE)
   extern bool has_two_stage_translation();
   if(has_two_stage_translation()){
     paddr_t paddr = va2pa(s, vaddr, len, trap_type);
@@ -306,7 +352,7 @@ void hosttlb_write(struct Decode *s, vaddr_t vaddr, int len, word_t data) {
     hosttlb_write_slowpath(s, vaddr, len, data);
     return;
   }
-#ifdef CONFIG_RVH
+#if defined(CONFIG_RVH) && !defined(CONFIG_PERF_OPT_SHARE)
   if(has_two_stage_translation()){
     paddr_t paddr = va2pa(s, vaddr, len, MEM_TYPE_WRITE);
     return paddr_write(paddr, len, data, cpu.mode, vaddr);
@@ -376,3 +422,15 @@ void hosttlb_write_matrix(struct Decode *s, vaddr_t vbase, vaddr_t stride,
                      cpu.mode, vbase, m_name, mreg_id);
 }
 #endif // CONFIG_RV_AME
+
+#ifdef CONFIG_RISCV_JIT
+bool hosttlb_peek_offset(vaddr_t vaddr, int kind, uint8_t **offset_out) {
+  const HostTLBEntry *table = (kind == 1) ? hostwtlb : (kind == 2) ? hostxtlb : hostrtlb;
+  const HostTLBEntry *e = &table[hosttlb_idx(vaddr)];
+  if (unlikely(e->generation != hosttlb_generation || e->gvpn != hosttlb_vpn(vaddr))) {
+    return false;
+  }
+  *offset_out = e->offset;
+  return true;
+}
+#endif

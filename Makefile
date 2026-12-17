@@ -51,6 +51,7 @@ DIRS-y += src/isa/$(ISA)
 ENGINE ?= $(call remove_quote,$(CONFIG_ENGINE))
 INC_DIR += $(NEMU_HOME)/src/engine/$(ENGINE)
 DIRS-y += src/engine/$(ENGINE)
+DIRS-$(CONFIG_RISCV_JIT) += src/engine/jit
 
 DIRS-$(CONFIG_MODE_USER) += src/user
 

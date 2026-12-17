@@ -17,6 +17,7 @@
 
 #include <cpu/cpu.h>
 #include <cpu/exec.h>
+#include <cpu/jit.h>
 #include <cpu/difftest.h>
 #include <cpu/decode.h>
 #include <cpu/instr_stat.h>
@@ -186,6 +187,7 @@ void monitor_statistic() {
 #endif
   Log("vst count = %'ld, vst unit count = %'ld, vst unit optimized count = %'ld",
       g_nr_vst, g_nr_vst_unit, g_nr_vst_unit_optimized);
+  IFDEF(CONFIG_RISCV_JIT, jit_log_stats());
   if (g_timer > 0)
     Log("simulation frequency = %'ld instr/s",
         g_nr_guest_instr * 1000000 / g_timer);
@@ -206,26 +208,50 @@ void set_sys_state_flag(int flag) { g_sys_state_flag |= flag; }
 void mmu_tlb_flush(vaddr_t vaddr) {
   hosttlb_flush(vaddr);
   isa_mmu_tlb_flush();
+  IFDEF(CONFIG_RISCV_JIT, jit_on_tlb_flush(vaddr));
   set_sys_state_flag(SYS_STATE_FLUSH_TCACHE);
 }
+
+#ifdef CONFIG_RISCV_JIT
+void mmu_tlb_flush_satp(vaddr_t vaddr) {
+  hosttlb_flush(vaddr);
+  isa_mmu_tlb_flush();
+  jit_on_satp_write();
+  set_sys_state_flag(SYS_STATE_FLUSH_TCACHE);
+}
+#endif
 
 #ifdef CONFIG_RVH
 void mmu_tlb_flush_host(vaddr_t vaddr) {
   hosttlb_flush(vaddr);
   isa_mmu_tlb_flush_host();
+  IFDEF(CONFIG_RISCV_JIT, jit_on_tlb_flush(vaddr));
   set_sys_state_flag(SYS_STATE_FLUSH_TCACHE);
 }
 
 void mmu_tlb_flush_guest_vvma(vaddr_t vaddr) {
   isa_mmu_tlb_flush_guest_vvma();
+  IFDEF(CONFIG_RISCV_JIT, jit_on_tlb_flush(vaddr));
   (void)vaddr;
   set_sys_state_flag(SYS_STATE_FLUSH_TCACHE);
 }
 
 void mmu_tlb_flush_guest_gvma(vaddr_t vaddr) {
   isa_mmu_tlb_flush_guest_gvma();
+  IFDEF(CONFIG_RISCV_JIT, jit_on_tlb_flush(vaddr));
   (void)vaddr;
   set_sys_state_flag(SYS_STATE_FLUSH_TCACHE);
+}
+#endif
+
+#ifdef CONFIG_RISCV_JIT
+void cpu_exec_set_jit_fault_decode(Decode *s) {
+  prev_s = s;
+}
+
+void cpu_exec_account_jit(int64_t retired) {
+  n_remain -= (int)retired;
+  IFDEF(CONFIG_INSTR_CNT_BY_INSTR, g_nr_guest_instr += (uint64_t)retired);
 }
 #endif
 
@@ -476,6 +502,34 @@ uint64_t per_bb_profile(Decode *prev_s, Decode *s) {
 }
 #endif // CONFIG_PERF_OPT_SHARE
 
+#ifdef CONFIG_RISCV_JIT
+static __attribute__((noinline)) Decode *cpu_exec_try_jit(Decode *s, bool jit_allow, bool *exhausted) {
+  extern Decode *tcache_enter_pc(vaddr_t pc);
+  extern Decode *tcache_park_pc(vaddr_t pc);
+  extern bool tcache_is_jit_icache_next(const Decode *s);
+  extern void tcache_mark_jit_icache_multi_neg(const Decode *s);
+  cpu.pc = s->pc;
+  int jit_rc = jit_try_execute(&n_remain, jit_allow);
+  if (jit_rc == 1) {
+    if (unlikely(n_remain <= 0)) {
+      save_globals(tcache_park_pc(cpu.pc));
+      *exhausted = true;
+      return s;
+    }
+    if (unlikely(g_sys_state_flag & SYS_STATE_FLUSH_TCACHE)) {
+      s = tcache_handle_flush(cpu.pc);
+      g_sys_state_flag &= ~SYS_STATE_FLUSH_TCACHE;
+    } else if (s->pc != cpu.pc || tcache_is_jit_icache_next(s)) {
+      s = tcache_enter_pc(cpu.pc);
+    }
+  } else if (tcache_is_jit_icache_next(s)) {
+    if (jit_rc == 0) tcache_mark_jit_icache_multi_neg(s);
+    s = tcache_enter_pc(cpu.pc);
+  }
+  return s;
+}
+#endif
+
 static void execute(int n) {
   Logtb("execute() Will execute %i instrs\n", n);
   n_remain = n;
@@ -535,6 +589,18 @@ static void execute(int n) {
 #endif
 
   // main loop
+#ifdef CONFIG_RISCV_JIT
+  extern bool tcache_is_running(void);
+  extern Decode *tcache_park_pc(vaddr_t pc);
+  extern bool tcache_is_jit_icache_next(const Decode *s);
+  const bool jit_allow = !per_bb_profile_active &&
+                         !MUXDEF(CONFIG_TDATA1_ICOUNT, use_icount_dispatch, false);
+  if (unlikely(cpu.mode < MODE_M && jit_allow && tcache_is_running())) {
+    bool jit_exhausted = false;
+    s = cpu_exec_try_jit(s, jit_allow, &jit_exhausted);
+    if (jit_exhausted) return;
+  }
+#endif
   while (true) {
     IFDEF(CONFIG_RV_CFI_DEBUG, riscv64_cfi_op = NULL);
 #ifdef CONFIG_PERF_OPT_SHARE
@@ -566,6 +632,23 @@ static void execute(int n) {
 #include "isa-exec.h"
 
     def_EHelper(nemu_decode) {
+#ifdef CONFIG_RISCV_JIT
+      if (unlikely(tcache_is_jit_icache_next(s))) {
+        IFDEF(CONFIG_INSTR_CNT_BY_BB, n_remain -= (s - 1)->idx_in_bb);
+        if (unlikely(n_remain <= 0)) {
+          save_globals(tcache_park_pc(s->pc));
+          return;
+        }
+        if (likely(cpu.mode < MODE_M && jit_allow)) {
+          bool jit_exhausted = false;
+          s = cpu_exec_try_jit(s, jit_allow, &jit_exhausted);
+          if (jit_exhausted) return;
+        } else {
+          s = tcache_park_pc(s->pc);
+        }
+        continue;
+      }
+#endif
       s = tcache_decode(s);
       continue;
     }
@@ -602,6 +685,21 @@ static void execute(int n) {
       // goto end_of_loop;
       break;
     }
+#ifdef CONFIG_RISCV_JIT
+    if (unlikely(cpu.mode < MODE_M && jit_allow)) {
+      IFDEF(CONFIG_INSTR_CNT_BY_CATEGORY, instr_stat_count(this_s->instr_stat_category));
+      IFDEF(CONFIG_INSTR_CNT_BY_INSTR, g_nr_guest_instr += 1);
+      IFDEF(CONFIG_INSTR_CNT_BY_INSTR, n_remain -= 1);
+      save_globals(s);
+#if defined(CONFIG_PERF_OPT_SHARE) && defined(CONFIG_INSTR_CNT_BY_INSTR)
+      if (unlikely(n_remain <= 0)) return;
+#endif
+      bool jit_exhausted = false;
+      s = cpu_exec_try_jit(s, jit_allow, &jit_exhausted);
+      if (jit_exhausted) return;
+      continue;
+    }
+#endif
 
     def_finish();
 #if defined(CONFIG_TDATA1_ICOUNT) && (defined(CONFIG_SHARE) || defined(CONFIG_DIFFTEST))

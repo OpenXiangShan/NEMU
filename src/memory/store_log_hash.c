@@ -42,20 +42,98 @@ bool store_log_hash_enabled(void) {
   return hash_enabled;
 }
 
+static inline void write_record(uint8_t *record, uint64_t addr, uint64_t data, uint8_t mask) {
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+  addr = __builtin_bswap64(addr);
+  data = __builtin_bswap64(data);
+#endif
+  __builtin_memcpy(record, &addr, sizeof(addr));
+  __builtin_memcpy(record + sizeof(addr), &data, sizeof(data));
+  record[16] = mask;
+}
+
+static inline void flush_records(void) {
+  XXH3_128bits_update(&boundary_hash.state, boundary_hash.pending, sizeof(boundary_hash.pending));
+}
+
 void store_log_hash_update(uint64_t addr, uint64_t data, uint8_t mask) {
   if (!hash_enabled) return;
   uint8_t *record = boundary_hash.pending +
                     (boundary_hash.count % STORE_HASH_BATCH_RECORDS) * STORE_HASH_RECORD_BYTES;
-  // addr || data || mask, with both 64-bit fields serialized little-endian.
-  for (unsigned i = 0; i < 8; ++i) {
-    record[i] = addr >> (8 * i);
-    record[8 + i] = data >> (8 * i);
-  }
-  record[16] = mask;
-  boundary_hash.count++;
-  if (boundary_hash.count % STORE_HASH_BATCH_RECORDS == 0)
-    XXH3_128bits_update(&boundary_hash.state, boundary_hash.pending, sizeof(boundary_hash.pending));
+  write_record(record, addr, data, mask);
+  if (++boundary_hash.count % STORE_HASH_BATCH_RECORDS == 0) flush_records();
 }
+
+static inline __attribute__((always_inline))
+void append_unit(uint64_t addr, const uint8_t *src, unsigned count, unsigned width) {
+  while (count) {
+    unsigned used = boundary_hash.count % STORE_HASH_BATCH_RECORDS;
+    unsigned room = STORE_HASH_BATCH_RECORDS - used;
+    unsigned n = count < room ? count : room;
+    uint8_t *record = boundary_hash.pending + used * STORE_HASH_RECORD_BYTES;
+    for (unsigned i = 0; i < n; ++i) {
+      uint64_t data = 0;
+      __builtin_memcpy(&data, src, width);
+      unsigned offset = addr & 7;
+      write_record(record, addr - offset, data << (8 * offset),
+                   ((1u << width) - 1) << offset);
+      record += STORE_HASH_RECORD_BYTES;
+      addr += width;
+      src += width;
+    }
+    boundary_hash.count += n;
+    if (n == room) flush_records();
+    count -= n;
+  }
+}
+
+void store_log_hash_update_unit(uint64_t addr, const uint8_t *src, unsigned count, unsigned width) {
+  if (!hash_enabled) return;
+  switch (width) {
+    case 1: append_unit(addr, src, count, 1); break;
+    case 2: append_unit(addr, src, count, 2); break;
+    case 4: append_unit(addr, src, count, 4); break;
+    case 8: append_unit(addr, src, count, 8); break;
+  }
+}
+
+#ifdef CONFIG_RISCV_JIT
+uint8_t *store_log_hash_fast_begin(uint8_t **end_out) {
+  if (!hash_enabled) {
+    *end_out = NULL;
+    return NULL;
+  }
+  unsigned used = boundary_hash.count % STORE_HASH_BATCH_RECORDS;
+  *end_out = boundary_hash.pending + STORE_HASH_BATCH_RECORDS * STORE_HASH_RECORD_BYTES;
+  return boundary_hash.pending + used * STORE_HASH_RECORD_BYTES;
+}
+
+void store_log_hash_fast_commit(uint8_t *cur) {
+  uint8_t *base = boundary_hash.pending;
+  uint8_t *end = base + STORE_HASH_BATCH_RECORDS * STORE_HASH_RECORD_BYTES;
+  if (cur < base || cur > end) return;
+  size_t bytes = (size_t)(cur - base);
+  unsigned used = (unsigned)(bytes / STORE_HASH_RECORD_BYTES);
+  assert(bytes == (size_t)used * STORE_HASH_RECORD_BYTES);
+  uint64_t batch_base = boundary_hash.count & ~(uint64_t)(STORE_HASH_BATCH_RECORDS - 1);
+  boundary_hash.count = batch_base + used;
+  if (used == STORE_HASH_BATCH_RECORDS) {
+    XXH3_128bits_update(&boundary_hash.state, boundary_hash.pending, sizeof(boundary_hash.pending));
+  }
+}
+
+uint8_t *store_log_hash_fast_flush_and_append(uint8_t *cur, uint64_t addr, uint64_t data, int len) {
+  store_log_hash_fast_commit(cur);
+  if (!hash_enabled) return NULL;
+  store_record_t records[2];
+  unsigned count = store_record_split(addr, data, len, records);
+  for (unsigned i = 0; i < count; ++i) {
+    store_log_hash_update(records[i].addr, records[i].data, records[i].mask);
+  }
+  unsigned used = boundary_hash.count % STORE_HASH_BATCH_RECORDS;
+  return boundary_hash.pending + used * STORE_HASH_RECORD_BYTES;
+}
+#endif
 
 void store_log_hash(uint64_t *lo, uint64_t *hi, uint64_t *count) {
   // Query a copy so the pending tail remains valid for later writes or forks.

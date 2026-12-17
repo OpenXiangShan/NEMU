@@ -3011,22 +3011,24 @@ static void csr_write(uint32_t csrid, word_t src) {
 #endif // CONFIG_RV_AME
 
 #ifdef CONFIG_RVH
-  if (is_write(mstatus) || is_write(satp) || is_write(vsatp)
-      || is_write(hgatp) || is_write(senvcfg) || is_write(menvcfg)
+  if (is_write(mstatus) || is_write(sstatus) || is_write(vsstatus) || is_write(hstatus)
+      || is_write(satp) || is_write(vsatp)
+      || is_write(hgatp) || is_write(senvcfg) || is_write(menvcfg) || is_write(henvcfg)
       || is_write(mseccfg)
       || MUXDEF(CONFIG_RV_SMRNMI, is_write(mnstatus), false)) { update_mmu_state(); }
   if (is_write(hstatus)) {
     set_sys_state_flag(SYS_STATE_FLUSH_TCACHE); // maybe change virtualization mode
   }
 #else
-  if (is_write(mstatus) || is_write(satp) || is_write(senvcfg)
+  if (is_write(mstatus) || is_write(sstatus) || is_write(satp) || is_write(senvcfg) || is_write(menvcfg)
       || MUXDEF(CONFIG_RV_SMRNMI, is_write(mnstatus), false)) { update_mmu_state(); }
 #endif
-  if (is_write(satp)
+  if (is_write(satp)) {
+    MUXDEF(CONFIG_RISCV_JIT, mmu_tlb_flush_satp, mmu_tlb_flush)(0); // when satp is changed, flush tlb.
+  }
 #ifdef CONFIG_RV_MPT_CHECK
-      || is_write(mmpt)
+  if (is_write(mmpt)) { mmu_tlb_flush(0); } // when mmpt is changed, flush tlb.
 #endif
-     ) { mmu_tlb_flush(0); } // when satp/mmpt is changed, flush tlb.
   if (is_write(mstatus) || is_write(sstatus) || is_write(satp) ||
       is_write(mie) || is_write(sie) || is_write(mip) || is_write(sip)) {
     set_sys_state_flag(SYS_STATE_UPDATE);
@@ -3834,6 +3836,7 @@ word_t riscv64_priv_sret() {
     vsstatus->spp  = MODE_U;
     vsstatus->sie  = vsstatus->spie;
     vsstatus->spie = 1;
+    update_mmu_state();
 #ifdef CONFIG_RV_CFI
     cpu.elp = target_zicfilp_en ? vsstatus->spelp : ELP_NO_LP_EXPECTED;
     vsstatus->spelp = ELP_NO_LP_EXPECTED;

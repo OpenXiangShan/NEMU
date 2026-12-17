@@ -312,6 +312,8 @@ void isa_difftest_csrcpy(void *dut, bool direction) {
     memcpy(csr_array, dut, 4096 * sizeof(rtlreg_t));
     mmu_refresh_pmp_cache();
     mmu_refresh_pma_cache();
+    extern void update_mmu_state();
+    update_mmu_state();
   } else {
     memcpy(dut, csr_array, 4096 * sizeof(rtlreg_t));
   }
