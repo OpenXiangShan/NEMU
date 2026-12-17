@@ -21,6 +21,12 @@
 #include <cpu/decode.h>
 #include <cpu/instr_stat.h>
 #include <ame/event.h>
+#ifdef CONFIG_AME_MEM_ACCESS_CHECK
+/* Must be at file scope: ame/mstore.h defines the static inline
+ * matrix_row_bytes(), while isa-exec.h is included inside execute() in this
+ * file; a block-scope inclusion would make the definition invalid there. */
+#include <ame/mstore.h>
+#endif
 #include <memory/host-tlb.h>
 #include <isa-all-instr.h>
 #include <locale.h>
