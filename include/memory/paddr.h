@@ -72,6 +72,17 @@ void paddr_read_matrix(paddr_t base, paddr_t stride, int row, int column, int ms
 void paddr_write(paddr_t addr, int len, word_t data, int mode, vaddr_t vaddr);
 void paddr_write_matrix(paddr_t base, paddr_t stride, int row, int column, int msew, bool transpose,
                         int mode, vaddr_t vbase, char m_name, int mreg_id);
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+/* PAGE_CHECK-only thin entries: the AME preflight already translated every
+ * accessed range and verified PMEM permissions/coverage. Reuse the same
+ * successful PMEM dispatch path as the normal matrix entry points. */
+void paddr_read_matrix_prechecked(paddr_t base, paddr_t stride, int row, int column,
+                                  int msew, bool transpose, vaddr_t vbase,
+                                  char m_name, int mreg_id);
+void paddr_write_matrix_prechecked(paddr_t base, paddr_t stride, int row, int column,
+                                   int msew, bool transpose, char m_name,
+                                   int mreg_id);
+#endif
 #ifdef CONFIG_RV_AME
 void pmem_read_matrix(paddr_t base, paddr_t stride,
                       int row, int column, int msew, bool transpose,
