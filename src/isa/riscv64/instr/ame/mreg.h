@@ -25,6 +25,8 @@
 #define TRLEN  CONFIG_RV_AME_TRLEN
 #define MELEN  CONFIG_RV_AME_MLEN
 
+// NVFP4 has the highest scale density: one byte per 16 four-bit elements.
+#define SCALE_ROW_BYTES ((TRLEN / 4 + 15) / 16)
 #define ROWNUM (TLEN / TRLEN)
 
 #define TRENUM64 (TRLEN / 64)
@@ -61,8 +63,9 @@ enum MTYPECODE_TAB0 {
   MTYPECODE_BF16,
   MTYPECODE_TF32,
   MTYPECODE_FP32,
-  MTYPECODE_FP2PACK4,
-  MTYPECODE_FP2PACK5
+  MTYPECODE_MXINT4,
+  MTYPECODE_MXFP8E5M2,
+  MTYPECODE_MXFP8E4M3
 };
 
 typedef union {
@@ -74,21 +77,32 @@ typedef union {
   uint64_t val;
 } mcfg_t;
 
-static inline bool is_raw_fp4_type_code(mcfg_t cfg) {
-  return cfg.type_code == MTYPECODE_NVFP4 || cfg.type_code == MTYPECODE_MXFP4;
+static inline uint8_t get_pack(mcfg_t cfg) {
+  switch (cfg.type_code) {
+    case MTYPECODE_INT4:
+    case MTYPECODE_UINT4:
+    case MTYPECODE_NVFP4:
+    case MTYPECODE_MXFP4:
+    case MTYPECODE_MXINT4:
+      return 2;
+    default:
+      return 1;
+  }
 }
 
-static inline bool is_raw_fp4(mcfg_t cfg) {
-  return cfg.table_set == 0 && is_raw_fp4_type_code(cfg);
+static inline unsigned scale_group_size(mcfg_t cfg) {
+  if (cfg.table_set != 0) return 0;
+  switch (cfg.type_code) {
+    case MTYPECODE_NVFP4: return 16;
+    case MTYPECODE_MXFP4: case MTYPECODE_MXINT4:
+    case MTYPECODE_MXFP8E5M2: case MTYPECODE_MXFP8E4M3: return 32;
+    default: return 0;
+  }
 }
 
-/* Only table 0 is defined by the spec, and its type codes 0..12 are the ones
- * this model implements.  fp2pack4/fp2pack5 (13/14) are defined by the spec but
- * have no semantics here, and 15 is Reserved, so 13..15 are all unsupported.
- * mcfg[XLEN-1:8] is architecturally ignored by hardware, hence the high bits
- * are deliberately not inspected. */
 static inline bool is_supported_mcfg(mcfg_t cfg) {
-  return cfg.table_set == 0 && cfg.type_code < MTYPECODE_FP2PACK4;
+  // All 16 type codes in table 0 are valid register formats.
+  return cfg.table_set == 0;
 }
 
 static inline int check_mtreg_num(int num) {

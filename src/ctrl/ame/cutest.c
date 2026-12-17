@@ -6,7 +6,7 @@
 
 extern Decode *prev_s;
 
-void cutest_mma_emplace(uint8_t md, uint8_t rm, bool sat, bool isfp,
+void cutest_mma_emplace(uint8_t md, uint8_t rm, bool sat, bool isfp, bool block_scaled,
                                 uint8_t ms1, uint8_t ms2, uint16_t mtilem,
                                 uint16_t mtilen, uint16_t mtilek, uint8_t types1,
                                 uint8_t types2, uint8_t typed) {
@@ -17,6 +17,7 @@ void cutest_mma_emplace(uint8_t md, uint8_t rm, bool sat, bool isfp,
   event.rm = rm;
   event.sat = sat;
   event.isfp = isfp;
+  event.block_scaled = block_scaled;
   event.ms1 = ms1;
   event.ms2 = ms2;
   event.mtilem = mtilem;
@@ -42,9 +43,7 @@ void cutest_mls_emplace(uint8_t ms, bool ls, bool transpose, bool isacc,
   event.isfp = transpose;
   event.types1 = isacc;
   event.types2 = isA;
-  event.mtilem = row;
-  event.mtilen = column;
-  event.typed = msew;
+  amu_set_mls_shape(&event, row, column, msew);
   event.pc = prev_s->pc;
   amu_ctrl_callback_(event);
 }

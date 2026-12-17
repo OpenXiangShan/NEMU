@@ -32,10 +32,9 @@ void exec_mld(Decode *s, uint64_t base_addr, uint64_t row_byte_stride,
 void exec_mst(Decode *s, uint64_t base_addr, uint64_t row_byte_stride,
               uint64_t ts3, int row, int column, uint8_t dsize,
               bool is_trans, char m_name, bool raw_fp4);
+void scale_ldst(Decode *s, bool is_b, bool transpose, bool store);
 void mld(Decode *s, bool is_trans, char m_name);
 void mst(Decode *s, bool is_trans, char m_name);
-void mld_whole(Decode *s, char m_name);
-void mst_whole(Decode *s, char m_name);
 
 #endif // CONFIG_RV_AME
 

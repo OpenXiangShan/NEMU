@@ -24,9 +24,9 @@ static void print_amu_ctrl_event(amu_ctrl_event_t *event) {
   fprintf(stderr, "[NEMU] debug: amu_ctrl_event@pc: %016lx, op = %d\n", event->pc, event->op);
   switch (event->op) {
     case 0:
-      fprintf(stderr, "  md: %d, sat: %d, isfp: %d, rm: %d, ms1: %d, ms2: %d\n"
+      fprintf(stderr, "  md: %d, sat: %d, isfp: %d, block_scaled: %d, rm: %d, ms1: %d, ms2: %d\n"
                       "  mtilem: %d, mtilen: %d, mtilek: %d, types1: %d, types2: %d, typed: %d\n",
-                      event->md, event->sat, event->isfp, event->rm, event->ms1, event->ms2,
+                      event->md, event->sat, event->isfp, event->block_scaled, event->rm, event->ms1, event->ms2,
                       event->mtilem, event->mtilen, event->mtilek, event->types1, event->types2, event->typed);
       break;
     case 1:
@@ -50,14 +50,15 @@ static void print_amu_ctrl_event(amu_ctrl_event_t *event) {
 static bool cmp_amu_ctrl(amu_ctrl_event_t *l, amu_ctrl_event_t *r) {
   bool cmp_mma = l->op == 0 && r->op == 0 && l->rm == r->rm && l->md == r->md
                  && l->sat == r->sat && l->isfp == r->isfp
-                 && l->ms1 == r->ms1 && l->ms2 == r->ms2
+                 && l->block_scaled == r->block_scaled && l->ms1 == r->ms1 && l->ms2 == r->ms2
                  && l->mtilem == r->mtilem && l->mtilen == r->mtilen && l->mtilek == r->mtilek
                  && l->types1 == r->types1 && l->types2 == r->types2 && l->typed == r->typed;
   bool cmp_mls = l->op == 1 && r->op == 1 && l->md == r->md && l->sat == r->sat
                  && l->isfp == r->isfp
                  && l->base == r->base && l->stride == r->stride 
                  && l->mtilem == r->mtilem && l->mtilen == r->mtilen
-                 && l->typed == r->typed;
+                 && l->typed == r->typed && (l->typed != MSEW_SCALE ||
+                    (l->types1 == r->types1 && l->types2 == r->types2));
   bool cmp_mrelease = l->op == 2 && r->op == 2 && l->mtilem == r->mtilem;
   bool cmp_mzero = l->op == 3 && r->op == 3 && l->md == r->md && l->base == r->base;
   bool cmp_pc = l->pc == r->pc;
@@ -73,6 +74,7 @@ int check_amu_ctrl(amu_ctrl_event_t *cmp) {
     cmp->md = 0;
     cmp->sat = 0;
     cmp->isfp = 0;
+    cmp->block_scaled = 0;
     cmp->ms1 = 0;
     cmp->ms2 = 0;
     cmp->mtilem = 0;
@@ -101,6 +103,7 @@ int check_amu_ctrl(amu_ctrl_event_t *cmp) {
       switch (amu_ctrl_event_data.op) {
         case 0:
           // case MMA
+          cmp->block_scaled = amu_ctrl_event_data.block_scaled;
           cmp->rm = amu_ctrl_event_data.rm;
           cmp->ms1 = amu_ctrl_event_data.ms1;
           cmp->ms2 = amu_ctrl_event_data.ms2;
@@ -113,6 +116,8 @@ int check_amu_ctrl(amu_ctrl_event_t *cmp) {
           // case Matrix load/store
           cmp->base = amu_ctrl_event_data.base;
           cmp->stride = amu_ctrl_event_data.stride;
+          cmp->types1 = amu_ctrl_event_data.types1;
+          cmp->types2 = amu_ctrl_event_data.types2;
           cmp->typed = amu_ctrl_event_data.typed;
           break;
         case 2:
@@ -142,7 +147,7 @@ static void exec_amu_load_store(void *amu_ctrl) {
   uint32_t msew = ((amu_ctrl_event_t *)amu_ctrl)->typed;
   bool transpose = ((amu_ctrl_event_t *)amu_ctrl)->isfp;
   char m_name = ((amu_ctrl_event_t *)amu_ctrl)->types1 ? 'c' : (((amu_ctrl_event_t *)amu_ctrl)->types2 ? 'a' : 'b');
-  if (m_name == 'b') {
+  if (m_name == 'b' && msew != MSEW_SCALE) {
     uint32_t tmp = row;
     row = column;
     column = tmp;
@@ -166,6 +171,7 @@ static void exec_amu_release(void *amu_ctrl) {
 static void exec_amu_arith(void *amu_ctrl) {
   uint8_t md = ((amu_ctrl_event_t *)amu_ctrl)->md;
   if (md < 4) {
+    memset(cpu.mscale[md], 0, sizeof(cpu.mscale[md]));
     memset(cpu.mtr[md], 0, TLEN / 8);
   } else {
     memset(cpu.macc[md - 4], 0, ALEN / 8);
@@ -181,7 +187,14 @@ static bool get_amu_write_region(const amu_ctrl_event_t *event, amu_write_region
   region->reg_size_bytes = is_acc ? ALEN / 8 : TLEN / 8;
   region->reg_row_bytes = is_acc ? ARLEN / 8 : TRLEN / 8;
 
-  if (event->op == 3) {
+  if (event->op == 1 && event->typed == MSEW_SCALE && !is_acc && !event->sat) {
+    region->reg_data = (const uint8_t *)cpu.mscale[event->md];
+    region->reg_size_bytes = sizeof(cpu.mscale[0]);
+    region->reg_row_bytes = SCALE_ROW_BYTES;
+    region->active_rows = event->mtilem;
+    region->active_columns = event->mtilen;
+    region->element_bytes = 1;
+  } else if (event->op == 3) {
     // mzero writes the whole register; use 64-bit units for diagnostics.
     region->active_rows = region->reg_size_bytes / region->reg_row_bytes;
     region->active_columns = region->reg_row_bytes / sizeof(uint64_t);
@@ -356,6 +369,18 @@ void exec_amu_lazy(void *amu_ctrl, void *res, void *src1, void *src2, void *src3
   memcpy(src2, cpu.mtr[ms2], TLEN / 8);
   // 4. cp res to acc[md]
   memcpy(cpu.macc[md - 4], res, ALEN / 8);
+}
+
+// As in difftest_amu_lazy, plus two row-major output images, each
+// ROWNUM * SCALE_ROW_BYTES bytes, in ms1 and ms2 order.
+void difftest_amu_lazy_scaled(void *ctrl, void *res, void *src1, void *src2,
+                              void *src3, void *scale1, void *scale2) {
+  const amu_ctrl_event_t *event = ctrl;
+  Assert(event->op == 0 && event->block_scaled && event->ms1 < 4 && event->ms2 < 4,
+         "invalid scaled MMA event");
+  memcpy(scale1, cpu.mscale[event->ms1], sizeof(cpu.mscale[0]));
+  memcpy(scale2, cpu.mscale[event->ms2], sizeof(cpu.mscale[0]));
+  exec_amu_lazy(ctrl, res, src1, src2, src3);
 }
 
 #endif // defined(CONFIG_RV_AME) && defined(CONFIG_SHARE_REF)

@@ -24,9 +24,10 @@
 #include "../local-include/intr.h"
 #include "mcommon.h"
 
+uint32_t scaled_mmacc(int dest, int a, int b, unsigned m, unsigned n, unsigned k,
+                      mcfg_t cfg, unsigned rm);
 void require_matrix();
 rtlreg_t mma_int_operand(int reg, uint64_t row, uint64_t k, bool packed, bool is_signed);
-uint8_t get_pack(mcfg_t cfg);
 bool is_signed_int_mtype(uint64_t type_code);
 uint8_t get_mma_op_amuctrl(uint64_t type_code);
 
