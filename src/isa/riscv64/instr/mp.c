@@ -37,6 +37,8 @@ bool mp_enable() {
 }
 
 void mp_set_dirty() {
+  // Matrix instructions update architectural CSRs without going through csr_write().
+  IFDEF(CONFIG_DIFFTEST_AMU_CTRL, csr_difftest_mark_dirty());
 //   mstatus->ms = EXT_CONTEXT_DIRTY;
 // #ifdef CONFIG_RVH
 //   if (cpu.v == 1) {

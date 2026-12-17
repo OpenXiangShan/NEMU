@@ -259,12 +259,87 @@ int exec_amu(void *amu_ctrl, void *res) {
   return ret;
 }
 
+/* Match the existing RTL's GF(2) polynomial x^128+x^7+x^2+x+1.
+ * A written byte is the 9-bit symbol 0x100|data; gaps are zero symbols.
+ * Do not substitute the newer upstream CRC32 hash protocol here. */
+static int compare_amu_hash(const amu_ctrl_event_t *event, const amu_hash_t *dut) {
+  const bool acc = event->md >= 4;
+  const size_t row_bytes = acc ? ARLEN / 8 : TRLEN / 8;
+  const size_t register_bytes = acc ? ALEN / 8 : TLEN / 8;
+  const uint8_t *data = acc ? (const uint8_t *)cpu.macc[event->md - 4] : (const uint8_t *)cpu.mtr[event->md];
+  size_t rows, active_bytes;
+  if (event->op == 3) {
+    rows = register_bytes / row_bytes;
+    active_bytes = row_bytes;
+  } else {
+    if (event->typed > 3) return 1;
+    const bool b = !event->types1 && !event->types2;
+    rows = b ? event->mtilen : event->mtilem;
+    active_bytes = (size_t)(b ? event->mtilem : event->mtilen) << event->typed;
+  }
+  if (rows > register_bytes / row_bytes || active_bytes > row_bytes) return 1;
+  amu_hash_t ref = {0};
+  for (size_t row = rows; row-- > 0;) {
+    for (size_t byte = row_bytes; byte-- > 0;) {
+      const uint64_t high = ref.hi >> 55;
+      ref.hi = (ref.hi << 9) | (ref.lo >> 55);
+      ref.lo = (ref.lo << 9) ^ high ^ (high << 1) ^ (high << 2) ^ (high << 7);
+      if (byte < active_bytes) ref.lo ^= UINT64_C(0x100) | data[row * row_bytes + byte];
+    }
+  }
+  ref.bytes = rows * active_bytes;
+  if (ref.lo == dut->lo && ref.hi == dut->hi && ref.bytes == dut->bytes) return 0;
+  fprintf(stderr, "Matrix hash mismatch: md=%u pc=%016lx REF=%016lx:%016lx/%u DUT=%016lx:%016lx/%u\n",
+          event->md, event->pc, ref.hi, ref.lo, ref.bytes, dut->hi, dut->lo, dut->bytes);
+  return 1;
+}
+
+int exec_amu_hash(void *amu_ctrl, amu_hash_t *res) {
+  amu_ctrl_event_t *event = amu_ctrl;
+  if (!event || event->md >= 8) return 1;
+  switch (event->op) {
+    case 1:
+      if (event->sat > 1) return 1;
+      exec_amu_load_store(event, NULL);
+      return event->sat ? 0 : res ? compare_amu_hash(event, res) : 1;
+    case 2:
+      exec_amu_release(event);
+      return 0;
+    case 3:
+      if (event->base != 0x1b8 || !res) return 1;
+      exec_amu_arith(event);
+      return compare_amu_hash(event, res);
+    default: return 1;
+  }
+}
+
 void exec_amu_lazy(void *amu_ctrl, void *res, void *src1, void *src2, void *src3) {
   Assert(((amu_ctrl_event_t *)amu_ctrl)->op == 0, "MMA should be executed by exec_amu_lazy");
   // 0. get md, ms1, and ms2 from amu_ctrl
   uint8_t md = ((amu_ctrl_event_t *)amu_ctrl)->md;
   uint8_t ms1 = ((amu_ctrl_event_t *)amu_ctrl)->ms1;
   uint8_t ms2 = ((amu_ctrl_event_t *)amu_ctrl)->ms2;
+
+#ifdef CONFIG_DIFFTEST_AMU_CTRL
+  /* The retained XSAI verifier allocates compact active-tile buffers. Physical
+   * registers have larger fixed strides; copy rows and preserve inactive C. */
+  const amu_ctrl_event_t *event = amu_ctrl;
+  const size_t m = event->mtilem, n = event->mtilen, k = event->mtilek;
+  const size_t a_bytes = k * ((size_t)1 << (event->types1 & 3));
+  const size_t b_bytes = k * ((size_t)1 << (event->types2 & 3));
+  const size_t c_bytes = n * ((size_t)1 << (event->typed & 3));
+  Assert(md >= 4 && md < 8 && ms1 < 4 && ms2 < 4 && m <= ROWNUM && n <= ROWNUM &&
+         a_bytes <= TRLEN / 8 && b_bytes <= TRLEN / 8 && c_bytes <= ARLEN / 8,
+         "Invalid compact MMA verification geometry");
+  for (size_t row = 0; row < m; ++row) {
+    memcpy((uint8_t *)src1 + row * a_bytes, (uint8_t *)cpu.mtr[ms1] + row * (TRLEN / 8), a_bytes);
+    memcpy((uint8_t *)src3 + row * c_bytes, (uint8_t *)cpu.macc[md - 4] + row * (ARLEN / 8), c_bytes);
+  }
+  for (size_t row = 0; row < n; ++row)
+    memcpy((uint8_t *)src2 + row * b_bytes, (uint8_t *)cpu.mtr[ms2] + row * (TRLEN / 8), b_bytes);
+  for (size_t row = 0; row < m; ++row)
+    memcpy((uint8_t *)cpu.macc[md - 4] + row * (ARLEN / 8), (uint8_t *)res + row * c_bytes, c_bytes);
+#else
 
   // 1. cp acc[md] to src3
   memcpy(src3, cpu.macc[md - 4], ALEN / 8);
@@ -274,6 +349,7 @@ void exec_amu_lazy(void *amu_ctrl, void *res, void *src1, void *src2, void *src3
   memcpy(src2, cpu.mtr[ms2], TLEN / 8);
   // 4. cp res to acc[md]
   memcpy(cpu.macc[md - 4], res, ALEN / 8);
+#endif
 }
 
 #endif // defined(CONFIG_RV_AME) && defined(CONFIG_SHARE_REF)
