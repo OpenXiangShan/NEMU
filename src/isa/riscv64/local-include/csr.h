@@ -2097,6 +2097,13 @@ void csr_prepare();
 void csr_difftest_mark_dirty(void);
 void csr_difftest_mark_trigger_dirty(void);
 
+typedef struct {
+  bool cy, ir;
+} counter_inhibit_t;
+
+counter_inhibit_t riscv64_counter_inhibit(void);
+void riscv64_rebase_counters(counter_inhibit_t old, word_t count);
+
 word_t gen_status_sd(word_t status);
 word_t get_mip();
 word_t get_hideleg();

@@ -716,6 +716,12 @@ void lightqs_take_reg_snapshot() {
   csr_prepare();
   reg_ss.br_cnt = br_log_get_count();
   reg_ss.inst_cnt = g_nr_guest_instr;
+  reg_ss.mcycle = mcycle->val;
+  reg_ss.minstret = minstret->val;
+  IFDEF(CONFIG_RV_CSR_MCOUNTINHIBIT_CNTR, reg_ss.mcountinhibit = mcountinhibit->val);
+  IFDEF(CONFIG_RV_SMCNTRPMF, reg_ss.mcyclecfg = mcyclecfg->val);
+  IFDEF(CONFIG_RV_SMCNTRPMF, reg_ss.minstretcfg = minstretcfg->val);
+  IFDEF(CONFIG_RVH, reg_ss.v = cpu.v);
 #ifdef CONFIG_LIGHTQS_DEBUG
   printf("current g instr cnt = %lu\n", g_nr_guest_instr);
 #endif // CONFIG_LIGHTQS_DEBUG
@@ -769,6 +775,12 @@ void lightqs_take_spec_reg_snapshot() {
   csr_prepare();
   spec_reg_ss.br_cnt = br_log_get_count();
   spec_reg_ss.inst_cnt = g_nr_guest_instr;
+  spec_reg_ss.mcycle = mcycle->val;
+  spec_reg_ss.minstret = minstret->val;
+  IFDEF(CONFIG_RV_CSR_MCOUNTINHIBIT_CNTR, spec_reg_ss.mcountinhibit = mcountinhibit->val);
+  IFDEF(CONFIG_RV_SMCNTRPMF, spec_reg_ss.mcyclecfg = mcyclecfg->val);
+  IFDEF(CONFIG_RV_SMCNTRPMF, spec_reg_ss.minstretcfg = minstretcfg->val);
+  IFDEF(CONFIG_RVH, spec_reg_ss.v = cpu.v);
   spec_reg_ss.pc = cpu.pc;
   spec_reg_ss.mstatus = cpu.mstatus;
   spec_reg_ss.mcause = cpu.mcause;
@@ -828,6 +840,12 @@ uint64_t lightqs_restore_reg_snapshot(uint64_t n) {
   }
   br_log_set_count(reg_ss.br_cnt);
   g_nr_guest_instr = reg_ss.inst_cnt;
+  mcycle->val = reg_ss.mcycle;
+  minstret->val = reg_ss.minstret;
+  IFDEF(CONFIG_RV_CSR_MCOUNTINHIBIT_CNTR, mcountinhibit->val = reg_ss.mcountinhibit);
+  IFDEF(CONFIG_RV_SMCNTRPMF, mcyclecfg->val = reg_ss.mcyclecfg);
+  IFDEF(CONFIG_RV_SMCNTRPMF, minstretcfg->val = reg_ss.minstretcfg);
+  IFDEF(CONFIG_RVH, cpu.v = reg_ss.v);
   cpu.pc = reg_ss.pc;
   cpu.mstatus = reg_ss.mstatus;
   cpu.mcause = reg_ss.mcause;
@@ -1128,13 +1146,13 @@ void cpu_exec(uint64_t n) {
       word_t intr = MUXDEF(CONFIG_CLINT_LOCAL_TIMER_INTERRUPT, isa_query_intr(), INTR_EMPTY);
       if (intr != INTR_EMPTY) {
         Loge("NEMU raise intr");
-        cpu.pc = raise_intr(intr, cpu.pc);
 
-        // Settle instruction counting for not end BB.
+        // Settle the interrupted block before the trap changes privilege.
         #ifdef CONFIG_INSTR_CNT_BY_BB
           g_nr_guest_instr += instr_count_bb_unsettled;
           instr_count_bb_unsettled = 0;
         #endif
+        cpu.pc = raise_intr(intr, cpu.pc);
         // No need to update_instr_count(). This is not the end of BATCH.
 
         // It's necessary to flush tcache for interrupt: addr space may conflict in different priv/mmu mode.

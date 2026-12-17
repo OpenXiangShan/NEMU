@@ -44,6 +44,23 @@ void (*patch_fn)(void *arg) = NULL;
 static void* patch_arg = NULL;
 static bool is_detach = false;
 
+#if defined(CONFIG_DIFFTEST_REF_SPIKE) && defined(CONFIG_CLINT_LOCAL_TIMER_INTERRUPT)
+static void (*ref_difftest_non_reg_interrupt_pending)(void *);
+#endif
+
+static inline void step_ref(void) {
+#if defined(CONFIG_DIFFTEST_REF_SPIKE) && defined(CONFIG_CLINT_LOCAL_TIMER_INTERRUPT)
+  // CLINT MMIO is handled by the DUT alone. Drive the timer input even
+  // when interrupts are masked, so Spike can execute reads of mip itself.
+  if (ref_difftest_non_reg_interrupt_pending) {
+    struct NonRegInterruptPending pending = cpu.non_reg_interrupt_pending;
+    pending.platform_irp_mtip |= riscv64_mtip_pending();
+    ref_difftest_non_reg_interrupt_pending(&pending);
+  }
+#endif
+  ref_difftest_exec(1);
+}
+
 // this is used to let ref skip instructions which
 // can not produce consistent behavior with NEMU
 void difftest_skip_ref() {
@@ -69,7 +86,7 @@ void difftest_skip_dut(int nr_ref, int nr_dut) {
   if (is_detach) return;
   skip_dut_nr_instr += nr_dut;
   while (nr_ref -- > 0) {
-    ref_difftest_exec(1);
+    step_ref();
   }
 }
 
@@ -115,6 +132,12 @@ void init_difftest(char *ref_so_file, long img_size, long flash_size, int port) 
 #ifdef CONFIG_DIFFTEST_REF_SPIKE
   ref_difftest_store_commit = dlsym(handle, "difftest_store_commit");
   assert(ref_difftest_store_commit);
+#ifdef CONFIG_CLINT_LOCAL_TIMER_INTERRUPT
+  ref_difftest_non_reg_interrupt_pending = dlsym(handle, "difftest_non_reg_interrupt_pending");
+  if (!ref_difftest_non_reg_interrupt_pending) {
+    Log("Spike reference lacks difftest_non_reg_interrupt_pending, MTIP cannot be synchronized");
+  }
+#endif
 #endif
 
 #ifdef CONFIG_HAS_FLASH
@@ -169,14 +192,15 @@ void difftest_step(vaddr_t pc, vaddr_t npc) {
   }
 
   if (is_skip_ref) {
-    // Logti("is_skip_ref\n");
-    // to skip the checking of an instruction, just copy the reg state to reference design
+    // A trap may have changed the CSRs since the last register comparison.
+    // Refresh the mirror before copying a skipped handler instruction.
+    IFDEF(CONFIG_ISA_riscv64, csr_prepare());
     ref_difftest_regcpy(&cpu, DIFFTEST_TO_REF);
     is_skip_ref = false;
     return;
   }
 
-  ref_difftest_exec(1);
+  step_ref();
 
   if (patch_fn) {
     patch_fn(patch_arg);
