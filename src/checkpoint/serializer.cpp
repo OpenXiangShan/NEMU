@@ -322,7 +322,9 @@ void Serializer::serializePMem(uint64_t inst_count, uint8_t *pmem_addr, uint8_t 
     }
 #endif
 
-    size_t memory_compress_size = ZSTD_compress(memory_compress_buffer, memory_compress_buffer_size, pmem_addr, PMEM_SIZE, 9);
+    // Favor export latency for single-file FastREF checkpoints.
+    const int level = ISDEF(CONFIG_FAST_REF) && !store_cpt_in_flash ? 1 : 9;
+    size_t memory_compress_size = ZSTD_compress(memory_compress_buffer, memory_compress_buffer_size, pmem_addr, PMEM_SIZE, level);
     assert(memory_compress_size <= memory_compress_buffer_size && memory_compress_size != 0);
     Log("pmem compress success, compress size %ld", memory_compress_size);
 
