@@ -57,6 +57,44 @@ void store_log_hash_update(uint64_t addr, uint64_t data, uint8_t mask) {
     XXH3_128bits_update(&boundary_hash.state, boundary_hash.pending, sizeof(boundary_hash.pending));
 }
 
+#ifdef CONFIG_RISCV_JIT
+uint8_t *store_log_hash_fast_begin(uint8_t **end_out) {
+  if (!hash_enabled) {
+    *end_out = NULL;
+    return NULL;
+  }
+  unsigned used = boundary_hash.count % STORE_HASH_BATCH_RECORDS;
+  *end_out = boundary_hash.pending + STORE_HASH_BATCH_RECORDS * STORE_HASH_RECORD_BYTES;
+  return boundary_hash.pending + used * STORE_HASH_RECORD_BYTES;
+}
+
+void store_log_hash_fast_commit(uint8_t *cur) {
+  uint8_t *base = boundary_hash.pending;
+  uint8_t *end = base + STORE_HASH_BATCH_RECORDS * STORE_HASH_RECORD_BYTES;
+  if (cur < base || cur > end) return;
+  size_t bytes = (size_t)(cur - base);
+  unsigned used = (unsigned)(bytes / STORE_HASH_RECORD_BYTES);
+  assert(bytes == (size_t)used * STORE_HASH_RECORD_BYTES);
+  uint64_t batch_base = boundary_hash.count & ~(uint64_t)(STORE_HASH_BATCH_RECORDS - 1);
+  boundary_hash.count = batch_base + used;
+  if (used == STORE_HASH_BATCH_RECORDS) {
+    XXH3_128bits_update(&boundary_hash.state, boundary_hash.pending, sizeof(boundary_hash.pending));
+  }
+}
+
+uint8_t *store_log_hash_fast_flush_and_append(uint8_t *cur, uint64_t addr, uint64_t data, int len) {
+  store_log_hash_fast_commit(cur);
+  if (!hash_enabled) return NULL;
+  store_record_t records[2];
+  unsigned count = store_record_split(addr, data, len, records);
+  for (unsigned i = 0; i < count; ++i) {
+    store_log_hash_update(records[i].addr, records[i].data, records[i].mask);
+  }
+  unsigned used = boundary_hash.count % STORE_HASH_BATCH_RECORDS;
+  return boundary_hash.pending + used * STORE_HASH_RECORD_BYTES;
+}
+#endif
+
 void store_log_hash(uint64_t *lo, uint64_t *hi, uint64_t *count) {
   // Query a copy so the pending tail remains valid for later writes or forks.
   XXH3_state_t state;

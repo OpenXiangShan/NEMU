@@ -499,8 +499,9 @@ jobs:
             suite: default
             mode: all
             use_runner: false
-            extra_defconfig: ""
-            extra_label: ""
+            extra_defconfig: riscv64-xs_defconfig
+            extra_label: JIT
+            extra_jit: true
           - id: ref_so
             artifact_id: ref_so_dr
             name: XS Ref Shared Object - DR
@@ -510,15 +511,17 @@ jobs:
             use_runner: true
             extra_defconfig: ""
             extra_label: ""
+            extra_jit: false
           - id: ref_so
             artifact_id: ref_so_native
-            name: XS Ref Shared Object - Native & FastREF
+            name: XS Ref Shared Object - Native & FastREF (JIT)
             defconfig: riscv64-xs-ref-perf_defconfig
             suite: default
             mode: native
             use_runner: true
             extra_defconfig: riscv64-xs-fastref-perf_defconfig
-            extra_label: FastREF
+            extra_label: FastREF (JIT)
+            extra_jit: false
           - id: xsai_blas
             artifact_id: xsai_blas
             name: XSAI Interpreter
@@ -528,6 +531,7 @@ jobs:
             use_runner: false
             extra_defconfig: ""
             extra_label: ""
+            extra_jit: false
     name: Performance Tests - ${{ matrix.name }}
     timeout-minutes: 45
     steps:
@@ -584,6 +588,7 @@ jobs:
           USE_RUNNER: ${{ matrix.use_runner }}
           EXTRA_DEFCONFIG: ${{ matrix.extra_defconfig }}
           EXTRA_LABEL: ${{ matrix.extra_label }}
+          EXTRA_JIT: ${{ matrix.extra_jit }}
           PERF_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PERF_BASE_REF: ${{ github.base_ref }}
         run: |
@@ -610,6 +615,9 @@ jobs:
           fi
           if [ "$USE_RUNNER" = "true" ]; then
             run_args+=(--use-runner)
+          fi
+          if [ "$EXTRA_JIT" = "true" ]; then
+            run_args+=(--extra-jit)
           fi
           tools/perf-ci-run.sh "${run_args[@]}"
 
@@ -655,8 +663,8 @@ jobs:
           fi
           tools/perf-compare.sh \
             "${report_args[@]}" \
-            --section "XS Interpreter|riscv64-xs_defconfig|perf-out/performance_xs.tsv|perf-out/baseline_xs.tsv||" \
-            --section "XS Ref Shared Object|riscv64-xs-ref-perf_defconfig,riscv64-xs-fastref-perf_defconfig|perf-out/performance_ref_so_dr.tsv,perf-out/performance_ref_so_native.tsv|perf-out/baseline_ref_so.tsv|perf-out/performance_ref_so_extra.tsv|FastREF" \
+            --section "XS Interpreter|riscv64-xs_defconfig|perf-out/performance_xs.tsv|perf-out/baseline_xs.tsv|perf-out/performance_xs_extra.tsv|JIT" \
+            --section "XS Ref Shared Object|riscv64-xs-ref-perf_defconfig,riscv64-xs-fastref-perf_defconfig|perf-out/performance_ref_so_dr.tsv,perf-out/performance_ref_so_native.tsv|perf-out/baseline_ref_so.tsv|perf-out/performance_ref_so_extra.tsv|FastREF (JIT)" \
             --section "XSAI Interpreter|riscv64-matrix-xs_defconfig|perf-out/performance_xsai_blas.tsv|perf-out/baseline_xsai_blas.tsv||" \
             > performance_results.md
           cat performance_results.md
@@ -684,3 +692,42 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       resources-cache-key: ${{ needs.fetch-workloads.outputs.resources-key }}
+
+  jit-test:
+    needs: fetch-workloads
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/openxiangshan/xs-env:ubuntu-24.04
+    continue-on-error: false
+    name: RISC-V JIT Build & Differential Tests
+    timeout-minutes: 20
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v7
+
+    - name: Restore workloads and external resources
+      uses: ./.github/actions/restore-caches
+      with:
+        workloads-key: ${{ needs.fetch-workloads.outputs.release-url }}
+        resources-key: ${{ needs.fetch-workloads.outputs.resources-key }}
+
+    - name: Setup env
+      run: |
+        echo "NEMU_HOME=$GITHUB_WORKSPACE" >> $GITHUB_ENV
+
+    - name: Build standalone NEMU with CONFIG_RISCV_JIT=y and run CI workloads
+      run: |
+        make riscv64-xs_defconfig
+        sed -i 's/^# CONFIG_RISCV_JIT is not set/CONFIG_RISCV_JIT=y/' .config
+        tools/kconfig/build/conf -s --syncconfig Kconfig
+        make -j$(nproc)
+        NEMU_JIT=1 ./build/riscv64-nemu-interpreter -b ${CI_WORKLOADS}/am/coremark/bin/coremark-riscv64-xs-rv64gc-o3.bin
+        NEMU_JIT=1 ./build/riscv64-nemu-interpreter -b ${CI_WORKLOADS}/linux/hello/fw_payload.bin
+        NEMU_JIT=1 ./build/riscv64-nemu-interpreter -b ${CI_WORKLOADS}/linux/kvmtool/fw_payload.bin
+
+    - name: Build FASTREF shared library (CONFIG_RISCV_JIT=y by default) and run boundary differential tests
+      run: |
+        make clean
+        make riscv64-xs-fastref_defconfig
+        make -j$(nproc)
+        make -C tools/jit-test run

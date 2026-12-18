@@ -27,6 +27,7 @@ out_dir=""
 use_runner=false
 extra_defconfig=""
 extra_label=""
+extra_jit=false
 base_sha=""
 base_ref=""
 repeats=3
@@ -56,6 +57,7 @@ Options:
   --use-runner              Benchmark via tools/ref-so-runner/runner (Ref SO mode).
   --extra-defconfig NAME    Optional accelerated defconfig (e.g. FastREF).
   --extra-label LABEL       Display label for the accelerated target.
+  --extra-jit               Enable CONFIG_RISCV_JIT=y for the extra target.
   --base-sha SHA            PR base commit SHA for paired same-host baseline DR.
   --base-ref REF            PR base branch name (informational).
   --repeats N               Number of native repetitions for median (default: 3).
@@ -135,6 +137,10 @@ while [ "$#" -gt 0 ]; do
       fi
       extra_label="$2"
       shift 2
+      ;;
+    --extra-jit)
+      extra_jit=true
+      shift
       ;;
     --base-sha)
       if [ "$#" -lt 2 ]; then
@@ -386,6 +392,9 @@ if [ "$mode" != "dr" ] && [ -n "$extra_defconfig" ]; then
     --title "${target_name} - ${extra_label:-Extra}"
     --metrics-output "$extra_tsv"
   )
+  if [ "$extra_jit" = true ]; then
+    extra_args+=(--jit)
+  fi
   if [ "$use_runner" = true ]; then
     extra_args+=(
       --binary "${repo_dir}/tools/ref-so-runner/runner"

@@ -16,9 +16,11 @@
 #ifdef CONFIG_AME_MEM_ACCESS_CHECK
 #include <ame/svstore_queue_wrapper.h>
 #endif // CONFIG_AME_MEM_ACCESS_CHECK
+#include <cpu/jit.h>
 
 def_EHelper(fence_i) {
   IFNDEF(CONFIG_DIFFTEST_REF_NEMU, difftest_skip_dut(1, 2));
+  IFDEF(CONFIG_RISCV_JIT, jit_flush_code());
   set_sys_state_flag(SYS_STATE_FLUSH_TCACHE);
   rtl_priv_next(s);
 }
