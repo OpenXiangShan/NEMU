@@ -471,6 +471,34 @@ word_t paddr_read(paddr_t addr, int len, int type, int trap_type, int mode, vadd
 }
 
 #ifdef CONFIG_RV_AME
+static inline void paddr_read_matrix_pmem_path(paddr_t base, paddr_t stride,
+                                               int row, int column, int msew, bool transpose,
+                                               vaddr_t vbase, char m_name, int mreg_id) {
+#ifdef CONFIG_AME_MEM_ACCESS_CHECK
+  // Check in instruction order, before enqueueing a deferred REF AMU load.
+  // Later stores/fences must not affect this load's visibility diagnosis.
+  svstore_queue_check_matrix_addr_conflict(base, stride, row, column, msew,
+                                           transpose, prev_s->pc, vbase);
+#endif
+  pmem_dispatch_matrix_read(base, stride, row, column, msew, transpose, m_name, mreg_id);
+#ifdef CONFIG_SHARE
+  if (dynamic_config.debug_difftest) {
+    fprintf(stderr, "[NEMU] paddr matrix read base:" FMT_PADDR ", stride:" FMT_PADDR "\n"
+                    "       row:%d, column:%d, msew:%d, transpose:%d\n",
+      base, stride, row, column, msew, transpose);
+  }
+#endif
+}
+
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+void paddr_read_matrix_prechecked(paddr_t base, paddr_t stride, int row, int column,
+                                  int msew, bool transpose, vaddr_t vbase,
+                                  char m_name, int mreg_id) {
+  paddr_read_matrix_pmem_path(base, stride, row, column, msew, transpose,
+                              vbase, m_name, mreg_id);
+}
+#endif
+
 void paddr_read_matrix(paddr_t base, paddr_t stride,
                         int row, int column, int msew, bool transpose,
                         int mode, vaddr_t vbase, char m_name, int mreg_id) {
@@ -481,17 +509,10 @@ void paddr_read_matrix(paddr_t base, paddr_t stride,
     // TODO: do something here?
     return;
   }
-#ifdef CONFIG_AME_MEM_ACCESS_CHECK
-  if (likely(in_pmem(base))) {
-    // Check in instruction order, before enqueueing a deferred REF AMU load.
-    // Later stores/fences must not affect this load's visibility diagnosis.
-    svstore_queue_check_matrix_addr_conflict(base, stride, row, column, msew,
-                                           transpose, prev_s->pc, vbase);
-  }
-#endif
 #ifndef CONFIG_SHARE
   if (likely(in_pmem(base))) {
-    pmem_dispatch_matrix_read(base, stride, row, column, msew, transpose, m_name, mreg_id);
+    paddr_read_matrix_pmem_path(base, stride, row, column, msew, transpose,
+                                vbase, m_name, mreg_id);
     return;
   }
   else {
@@ -512,12 +533,8 @@ void paddr_read_matrix(paddr_t base, paddr_t stride,
   }
 #else
   if (likely(in_pmem(base))) {
-    pmem_dispatch_matrix_read(base, stride, row, column, msew, transpose, m_name, mreg_id);
-    if (dynamic_config.debug_difftest) {
-      fprintf(stderr, "[NEMU] paddr matrix read base:" FMT_PADDR ", stride:" FMT_PADDR "\n"
-                      "       row:%d, column:%d, msew:%d, transpose:%d\n",
-        base, stride, row, column, msew, transpose);
-    }
+    paddr_read_matrix_pmem_path(base, stride, row, column, msew, transpose,
+                                vbase, m_name, mreg_id);
     return;
   }
   else {
@@ -785,6 +802,28 @@ void paddr_write(paddr_t addr, int len, word_t data, int mode, vaddr_t vaddr) {
 }
 
 #ifdef CONFIG_RV_AME
+static inline void paddr_write_matrix_pmem_path(paddr_t base, paddr_t stride,
+                                                int row, int column, int msew, bool transpose,
+                                                char m_name, int mreg_id) {
+#ifdef CONFIG_SHARE
+  if (dynamic_config.debug_difftest) {
+    fprintf(stderr, "[NEMU] paddr matrix write base:" FMT_PADDR ", stride:" FMT_PADDR "\n"
+                    "       row:%d, column:%d, msew:%d, transpose:%d\n",
+      base, stride, row, column, msew, transpose);
+  }
+#endif
+  pmem_dispatch_matrix_write(base, stride, row, column, msew, transpose, m_name, mreg_id);
+}
+
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+void paddr_write_matrix_prechecked(paddr_t base, paddr_t stride, int row, int column,
+                                   int msew, bool transpose, char m_name,
+                                   int mreg_id) {
+  paddr_write_matrix_pmem_path(base, stride, row, column, msew, transpose,
+                               m_name, mreg_id);
+}
+#endif
+
 void paddr_write_matrix(paddr_t base, paddr_t stride,
                         int row, int column, int msew, bool transpose,
                         int mode, vaddr_t vbase, char m_name, int mreg_id) {
@@ -796,7 +835,8 @@ void paddr_write_matrix(paddr_t base, paddr_t stride,
   // Assert the whole matrix is either in pmem or mmio
   // TODO: Consider the case where the matrix is split between pmem and mmio
   if (likely(in_pmem(base))) {
-    pmem_dispatch_matrix_write(base, stride, row, column, msew, transpose, m_name, mreg_id);
+    paddr_write_matrix_pmem_path(base, stride, row, column, msew, transpose,
+                                 m_name, mreg_id);
   } else {
     if (likely(is_in_mmio(base))) {
 #ifdef CONFIG_ENABLE_CONFIG_MMIO_SPACE
@@ -814,12 +854,9 @@ void paddr_write_matrix(paddr_t base, paddr_t stride,
   }
 #else // !CONFIG_SHARE
   if (likely(in_pmem(base))) {
-    if(dynamic_config.debug_difftest) {
-      fprintf(stderr, "[NEMU] paddr matrix write base:" FMT_PADDR ", stride:" FMT_PADDR "\n"
-                      "       row:%d, column:%d, msew:%d, transpose:%d\n",
-        base, stride, row, column, msew, transpose);
-    }
-    return pmem_dispatch_matrix_write(base, stride, row, column, msew, transpose, m_name, mreg_id);
+    paddr_write_matrix_pmem_path(base, stride, row, column, msew, transpose,
+                                 m_name, mreg_id);
+    return;
   } else {
     if (likely(is_in_mmio(base))) {
 #ifdef CONFIG_ENABLE_CONFIG_MMIO_SPACE
