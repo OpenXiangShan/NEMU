@@ -18,6 +18,7 @@
 #include <memory/host.h>
 #include <memory/host-tlb.h>
 #include <memory/vaddr.h>
+#include <memory/cmo_write_watch.h>
 #include <memory/paddr.h>
 #include <cpu/cpu.h>
 #include <cpu/decode.h>
@@ -326,6 +327,11 @@ void hosttlb_write(struct Decode *s, vaddr_t vaddr, int len, word_t data) {
       ISDEF(CONFIG_RV_MPT_CHECK) || ISDEF(CONFIG_RV_MBMC)) {
     paddr_write(host_to_guest(host_addr), len, data, cpu.mode, vaddr);
     return;
+  }
+#endif
+#ifdef CMO_WRITE_WATCH
+  if (unlikely(cmo_write_watch_filter != 0)) {
+    cmo_write_watch_maybe_record(host_to_guest(host_addr), len);
   }
 #endif
 #if defined(CONFIG_SHARE) && (defined(CONFIG_STORE_LOG) || defined(CONFIG_STORE_LOG_HASH))
