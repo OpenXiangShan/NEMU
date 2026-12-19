@@ -1,5 +1,5 @@
 # layer: riscv64/xs/base.config
-# layer: riscv64/xs/kmh/v3/base.config
+# layer: riscv64/xs/kmh/v2/base.config
 # layer: riscv64/xs/dut.config
 # layer: fragments/ext/ame-matrix.config
 
@@ -10,5 +10,4 @@ CONFIG_AME_MMACC_VECTORIZE=y
 # CONFIG_MDT_INIT is not set
 CONFIG_NMIE_INIT=y
 # CONFIG_RESET_FROM_MMIO is not set
-# CONFIG_RV_SMCNTRPMF is not set
-# CONFIG_RV_ZABHA is not set
+CONFIG_RV_SSTATUS_MS=y

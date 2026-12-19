@@ -1,5 +1,5 @@
 # layer: riscv64/xs/base.config
-# layer: riscv64/xs/kmh/v3/base.config
+# layer: riscv64/xs/kmh/v2/base.config
 # layer: riscv64/xs/dut.config
 # layer: fragments/ext/ame-matrix.config
 
@@ -14,7 +14,6 @@ CONFIG_NMIE_INIT=y
 # CONFIG_RT_CHECK is not set
 # CONFIG_RV_PMA_CHECK is not set
 # CONFIG_RV_PMP_CHECK is not set
-# CONFIG_RV_SMCNTRPMF is not set
-# CONFIG_RV_ZABHA is not set
+CONFIG_RV_SSTATUS_MS=y
 CONFIG_SHARE=y
 CONFIG_SHARE_CTRL=y
