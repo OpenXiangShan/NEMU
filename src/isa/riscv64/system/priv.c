@@ -112,7 +112,8 @@ void init_trigger() {
 #ifdef CONFIG_RV_IMSIC
 void init_iprio() {
   init_aia_prio_idx();
-  cpu.external_interrupt_select = false;
+  cpu.external_interrupt_select_plat_meip = false;
+  cpu.external_interrupt_select_plat_seip = false;
   cpu.MIprios  = (IpriosModule*) malloc(sizeof (IpriosModule));
   cpu.SIprios  = (IpriosModule*) malloc(sizeof (IpriosModule));
   cpu.VSIprios = (IpriosModule*) malloc(sizeof (IpriosModule));
@@ -1211,18 +1212,15 @@ inline word_t get_mip() {
   tmp |= get_riscv_timer_interrupt();
 
 #ifdef CONFIG_RV_AIA
-  if (mvien->seie) {
-    tmp |= (cpu.non_reg_interrupt_pending.platform_irp_seip | cpu.non_reg_interrupt_pending.from_aia_seip) << IRQ_S_EXT;
-  } else {
-    tmp |= (mvip->seip | cpu.non_reg_interrupt_pending.platform_irp_seip | cpu.non_reg_interrupt_pending.from_aia_seip) << IRQ_S_EXT;
-  }
+  word_t seip_src = cpu.non_reg_interrupt_pending.sel_plat_seip ? cpu.non_reg_interrupt_pending.platform_irp_seip : cpu.non_reg_interrupt_pending.from_aia_seip;
+  tmp |= (mvien->seie ? seip_src : (mvip->seip | seip_src)) << IRQ_S_EXT;
 #else
   tmp |= ((mip->val & MIP_SEIP) | (cpu.non_reg_interrupt_pending.platform_irp_seip << IRQ_S_EXT));
 #endif // CONFIG_RV_AIA
 
   IFDEF(CONFIG_RVH, tmp |= (hvip->vseip | cpu.non_reg_interrupt_pending.platform_irp_vseip) << IRQ_VS_EXT);
 
-  tmp |= (cpu.non_reg_interrupt_pending.platform_irp_meip | cpu.non_reg_interrupt_pending.from_aia_meip) << IRQ_M_EXT;
+  tmp |= (cpu.non_reg_interrupt_pending.sel_plat_meip ? cpu.non_reg_interrupt_pending.platform_irp_meip : cpu.non_reg_interrupt_pending.from_aia_meip) << IRQ_M_EXT;
 
   IFDEF(CONFIG_RVH, tmp |= ((hgeip->val & hgeie->val) != 0) << IRQ_S_GEXT);
 
@@ -1488,8 +1486,9 @@ inline void update_mtopi() {
 
   uint64_t mtopi_gather = get_mip() & mie->val & (~(mideleg->val));
   bool mtopi_is_not_zero = mtopi_gather != 0;
+  bool sel_plat_meip = cpu.external_interrupt_select_plat_meip;
 
-  set_iprios_sort(mtopi_gather, cpu.MIpriosSort, cpu.MIprios_rdata, IRQ_MEIP, (mtopei_t*)&cpu.fromaia.mtopei);
+  set_iprios_sort(mtopi_gather, cpu.MIpriosSort, cpu.MIprios_rdata, IRQ_MEIP, (mtopei_t*)&cpu.fromaia.mtopei, sel_plat_meip);
 
   uint8_t m_iid_idx = high_iprio(cpu.MIpriosSort, IRQ_MEIP);
   uint8_t m_iid_num = interrupt_default_prio[m_iid_idx];
@@ -1497,7 +1496,7 @@ inline void update_mtopi() {
   bool m_prio_greater_255 = cpu.MIpriosSort->ipriosEnable[m_iid_idx].greaterThan255;
   bool m_prio_is_zero = cpu.MIpriosSort->ipriosEnable[m_iid_idx].isZero;
 
-  bool m_iid_default_prio_high_MEI = m_iid_idx < get_prio_idx_in_group(IRQ_MEIP);
+  bool m_iid_default_prio_high_MEI = m_iid_idx <= get_prio_idx_in_group(IRQ_MEIP);
   bool m_iid_default_prio_low_MEI = m_iid_idx > get_prio_idx_in_group(IRQ_MEIP);
 
   if (mtopi_is_not_zero) {
@@ -1516,6 +1515,11 @@ inline void update_mtopi() {
 #endif
 
 #ifdef CONFIG_RV_IMSIC
+static inline bool external_seip_pending(void) {
+  const struct NonRegInterruptPending *pending = &cpu.non_reg_interrupt_pending;
+  return pending->sel_plat_seip ? pending->platform_irp_seip : pending->from_aia_seip;
+}
+
 inline void update_stopi() {
   update_siprios();
 
@@ -1526,8 +1530,15 @@ inline void update_stopi() {
 
   uint64_t stopi_gather = (read_hip.val | read_sip.val) & (read_hie.val | read_sie.val) & (~(get_hideleg()));
   bool stopi_is_not_zero = stopi_gather != 0;
+  bool sel_plat_seip = cpu.external_interrupt_select_plat_seip;
 
-  set_iprios_sort(stopi_gather, cpu.SIpriosSort, cpu.SIprios_rdata, IRQ_SEIP, (mtopei_t*)&cpu.fromaia.stopei);
+  mtopei_t sei_priority = (mtopei_t)cpu.fromaia.stopei;
+  bool inject_sei = mvip->seip && (mideleg->sei != mvien->seie);
+  if (inject_sei && !external_seip_pending()) {
+    sei_priority.iprio = 256;
+  }
+
+  set_iprios_sort(stopi_gather, cpu.SIpriosSort, cpu.SIprios_rdata, IRQ_SEIP, &sei_priority, sel_plat_seip);
 
   uint8_t s_iid_idx = high_iprio(cpu.SIpriosSort, IRQ_SEIP);
   uint8_t s_iid_num = interrupt_default_prio[s_iid_idx];
@@ -1535,7 +1546,7 @@ inline void update_stopi() {
   bool s_prio_greater_255 = cpu.SIpriosSort->ipriosEnable[s_iid_idx].greaterThan255;
   bool s_prio_is_zero = cpu.SIpriosSort->ipriosEnable[s_iid_idx].isZero;
 
-  bool s_iid_default_prio_high_SEI = s_iid_idx < get_prio_idx_in_group(IRQ_SEIP);
+  bool s_iid_default_prio_high_SEI = s_iid_idx <= get_prio_idx_in_group(IRQ_SEIP);
   bool s_iid_default_prio_low_SEI = s_iid_idx > get_prio_idx_in_group(IRQ_SEIP);
 
   if (stopi_is_not_zero) {
@@ -4091,7 +4102,7 @@ void riscv64_priv_hfence_gvma(vaddr_t vaddr, word_t vmid) {
 void riscv64_mfence() {
   //(paddr_t addr, word_t sdid) { add later
   if (cpu.mode != MODE_M) {
-    Log("Mfence not in M mode.\n"); 
+    Log("Mfence not in M mode.\n");
     longjmp_exception(EX_II);
   }//EXII if not in M mode
   mmu_tlb_flush(0);

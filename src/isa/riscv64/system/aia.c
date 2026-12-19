@@ -54,14 +54,14 @@ bool intr_enable(uint64_t topi_gather, uint64_t idx) {
   return (topi_gather >> interrupt_default_prio[idx]) & 0x1;
 }
 
-void set_iprios_sort(uint64_t topi_gather, IpriosSort* iprios_sort, IpriosModule* iprios, uint8_t xei, mtopei_t* xtopei) {
+void set_iprios_sort(uint64_t topi_gather, IpriosSort* iprios_sort, IpriosModule* iprios, uint8_t xei, mtopei_t* xtopei, bool sel_plat) {
   for (int i = 0; i < IPRIO_ENABLE_NUM; i++) {
     if (intr_enable(topi_gather, i)) {
       iprios_sort->ipriosEnable[i].enable = true;
       if (interrupt_default_prio[i] == xei) {
-        iprios_sort->ipriosEnable[i].isZero = !cpu.external_interrupt_select;
-        iprios_sort->ipriosEnable[i].greaterThan255 = xtopei->iprio > 255;
-        iprios_sort->ipriosEnable[i].priority = xtopei->iprio & 0xff;
+        iprios_sort->ipriosEnable[i].isZero = sel_plat;
+        iprios_sort->ipriosEnable[i].greaterThan255 = !sel_plat && (xtopei->iprio > 255);
+        iprios_sort->ipriosEnable[i].priority = sel_plat ? 0 : (xtopei->iprio & 0xff);
       } else {
         iprios_sort->ipriosEnable[i].isZero = ((iprios->iprios[interrupt_default_prio[i]/8].val >> (8 * (interrupt_default_prio[i]%8))) & 0xff) == 0;
         iprios_sort->ipriosEnable[i].greaterThan255 = false;
@@ -113,7 +113,7 @@ void set_viprios_sort(uint64_t topi_gather) {
   for (int i = 0; i < 24; i++) {
     hviprios.hviprios[i] = 0;
   }
-  
+
   set_hviprios(hviprios);
   for (int i = 0; i < 24; i++) {
     handle_irq_hviprio(i, topi_gather, hviprios.hviprios[i]);
