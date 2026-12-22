@@ -178,7 +178,7 @@ static word_t vaddr_mmu_read(struct Decode *s, vaddr_t addr, int len, int type, 
   return 0;
 }
 
-#if defined(CONFIG_RV_AME) && !defined(CONFIG_AME_MATRIX_PAGE_CHECK)
+#ifdef CONFIG_RV_AME
 __attribute__((noinline))
 static void vaddr_mmu_read_matrix(struct Decode *s, vaddr_t base, vaddr_t stride,
                                  int row, int column, int msew, bool transpose,
@@ -214,7 +214,7 @@ static void vaddr_mmu_write(struct Decode *s, vaddr_t addr, int len, word_t data
   }
 }
 
-#if defined(CONFIG_RV_AME) && !defined(CONFIG_AME_MATRIX_PAGE_CHECK)
+#ifdef CONFIG_RV_AME
 __attribute__((noinline))
 static void vaddr_mmu_write_matrix(struct Decode *s, vaddr_t base, vaddr_t stride,
                                    int row, int column, int msew, bool transpose,
@@ -284,11 +284,15 @@ static inline word_t vaddr_read_internal(void *s, vaddr_t addr, int len, int tra
 
 }
 
-#if defined(CONFIG_RV_AME) && !defined(CONFIG_AME_MATRIX_PAGE_CHECK)
+#ifdef CONFIG_RV_AME
 static inline void vaddr_read_matrix_internal(struct Decode *s, vaddr_t base, vaddr_t stride,
                                                int row, int column, int msew, bool transpose,
                                                int mmu_mode, char m_name , int mreg_id) {
   assert(mmu_mode == MMU_TRANSLATE);
+#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
+  ame_matrix_page_check_preflight_read(s, base, stride, row, column, msew,
+                                       transpose, m_name, mreg_id);
+#endif
   if (mmu_mode == MMU_TRANSLATE) {
     Logm("Checking mmu when MMU_DYN");
     mmu_mode = isa_mmu_check(base, 1 << msew, MEM_TYPE_MATRIX_READ);
@@ -339,17 +343,8 @@ void vaddr_read_matrix(struct Decode *s, vaddr_t base, vaddr_t stride,
                        int row, int column, int msew, bool transpose, int mmu_mode,
                        char m_name, int mreg_id) {
 #ifdef CONFIG_RV_AME
-#ifdef CONFIG_AME_MATRIX_PAGE_CHECK
-  assert(mmu_mode == MMU_TRANSLATE);
-  paddr_t base_pa = ame_matrix_page_check_preflight_read(
-      s, base, stride, row, column, msew, transpose, m_name, mreg_id);
-  paddr_read_matrix_prechecked(base_pa, stride, row, column, msew, transpose,
-                               base, m_name, mreg_id);
-#else
   Logm("Reading vaddr matrix %lx", base);
-  vaddr_read_matrix_internal(s, base, stride, row, column, msew, transpose,
-                             mmu_mode, m_name, mreg_id);
-#endif
+  vaddr_read_matrix_internal(s, base, stride, row, column, msew, transpose, mmu_mode, m_name, mreg_id);
 #endif // CONFIG_RV_AME
 }
 
@@ -400,14 +395,11 @@ void vaddr_write(struct Decode *s, vaddr_t addr, int len, word_t data, int mmu_m
 void vaddr_write_matrix(struct Decode *s, vaddr_t base, vaddr_t stride,
                         int row, int column, int msew, bool transpose, int mmu_mode,
                         char m_name, int mreg_id) {
+  assert(mmu_mode == MMU_TRANSLATE);
 #ifdef CONFIG_AME_MATRIX_PAGE_CHECK
-  assert(mmu_mode == MMU_TRANSLATE);
-  paddr_t base_pa = ame_matrix_page_check_preflight_write(
-      s, base, stride, row, column, msew, transpose, m_name, mreg_id);
-  paddr_write_matrix_prechecked(base_pa, stride, row, column, msew, transpose,
-                                m_name, mreg_id);
-#else
-  assert(mmu_mode == MMU_TRANSLATE);
+  ame_matrix_page_check_preflight_write(s, base, stride, row, column, msew,
+                                        transpose, m_name, mreg_id);
+#endif
   if (mmu_mode == MMU_TRANSLATE) {
     mmu_mode = isa_mmu_check(base, msew, MEM_TYPE_WRITE);
   }
@@ -417,7 +409,6 @@ void vaddr_write_matrix(struct Decode *s, vaddr_t base, vaddr_t stride,
     MUXDEF(ENABLE_HOSTTLB, hosttlb_write_matrix, vaddr_mmu_write_matrix) (s, base, stride,
       row, column, msew, transpose, m_name, mreg_id);
   }
-#endif
 }
 #endif // CONFIG_RV_AME
 

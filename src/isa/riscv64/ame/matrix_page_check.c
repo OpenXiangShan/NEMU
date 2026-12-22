@@ -100,11 +100,11 @@ matrix_page_check_abort_mapping(const matrix_page_check_context_t *ctx,
           "[NEMU][MATRIX_PAGE_CHECK] mapping discontinuity: pc=" FMT_WORD
           " insn=%08x direction=%s va=" FMT_WORD " base_va=" FMT_WORD
           " base_pa=" FMT_PADDR " expected_pa=%s actual_pa=" FMT_PADDR
-          " row=%d byte_offset=%llu state=before_update",
+          " row=%d byte_offset=%llu state=before_update mreg=%c%d",
           ctx->pc, (unsigned)ctx->insn,
           matrix_page_check_direction(ctx->is_store), va, ctx->base, base_pa,
           expected_buf, actual_pa, memory_row,
-          (unsigned long long)byte_offset);
+          (unsigned long long)byte_offset, ctx->m_name, ctx->mreg_id);
   if (overflow_reason != NULL) {
     fprintf(stderr, " reason=%s", overflow_reason);
   }
@@ -217,10 +217,10 @@ static inline bool matrix_page_check_expected_pa(paddr_t first_pa, vaddr_t base,
   return true;
 }
 
-static paddr_t matrix_page_check_core(const Decode *s, vaddr_t base,
-                                      vaddr_t stride, int row, int column,
-                                      int msew, bool transpose, bool is_store,
-                                      char m_name, int mreg_id) {
+static void matrix_page_check_core(const Decode *s, vaddr_t base,
+                                   vaddr_t stride, int row, int column,
+                                   int msew, bool transpose, bool is_store,
+                                   char m_name, int mreg_id) {
   /* Ordinary AME paths only. Raw FP4 (MSEW_FP4) never reaches vaddr matrix
    * entry points; invalid geometry is kept as the pre-existing EX_II. */
   if (unlikely(msew < 0 || msew > 2 || row < 0 || column < 0)) {
@@ -261,7 +261,7 @@ static paddr_t matrix_page_check_core(const Decode *s, vaddr_t base,
     const size_t one_element_bytes = matrix_row_bytes(1, msew);
     matrix_page_check_checked_phys_range(base_pa, one_element_bytes,
                                          is_store, base);
-    return base_pa;
+    return;
   }
 
   bool have_first = false;
@@ -358,24 +358,23 @@ static paddr_t matrix_page_check_core(const Decode *s, vaddr_t base,
   }
 
   assert(have_first);
-  return first_pa;
 }
 
-paddr_t ame_matrix_page_check_preflight_read(const Decode *s, vaddr_t base,
-                                             vaddr_t stride, int row,
-                                             int column, int msew, bool transpose,
-                                             char m_name, int mreg_id) {
-  return matrix_page_check_core(s, base, stride, row, column, msew, transpose,
-                                false, m_name, mreg_id);
+void ame_matrix_page_check_preflight_read(const Decode *s, vaddr_t base,
+                                          vaddr_t stride, int row,
+                                          int column, int msew, bool transpose,
+                                          char m_name, int mreg_id) {
+  matrix_page_check_core(s, base, stride, row, column, msew, transpose,
+                         false, m_name, mreg_id);
 }
 
-paddr_t ame_matrix_page_check_preflight_write(const Decode *s, vaddr_t base,
-                                              vaddr_t stride, int row,
-                                              int column, int msew,
-                                              bool transpose, char m_name,
-                                              int mreg_id) {
-  return matrix_page_check_core(s, base, stride, row, column, msew, transpose,
-                                true, m_name, mreg_id);
+void ame_matrix_page_check_preflight_write(const Decode *s, vaddr_t base,
+                                           vaddr_t stride, int row,
+                                           int column, int msew,
+                                           bool transpose, char m_name,
+                                           int mreg_id) {
+  matrix_page_check_core(s, base, stride, row, column, msew, transpose,
+                         true, m_name, mreg_id);
 }
 
 #endif /* defined(CONFIG_RV_AME) && defined(CONFIG_AME_MATRIX_PAGE_CHECK) */
