@@ -22,6 +22,7 @@
 #include <memory/paddr.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <device/flash.h>
 #include <unistd.h>
 #include <zlib.h>
@@ -154,60 +155,48 @@ long load_zstd_img(const char *filename, uint8_t* load_start, size_t img_size){
     return -1;
   }
 
-  // def phymem
-  uint8_t *pmem_start = (uint8_t *)(load_start);
-  uint64_t *pmem_current;
-
-  // decompress and write in memory
   uint64_t total_write_size = 0;
   size_t load_size = img_size == 0 ? MEMORY_SIZE : img_size;
-  while (total_write_size < load_size) {
-
+  long loaded = -1;
+  for (;;) {
+    size_t before = input.pos;
     ZSTD_outBuffer output = {decompress_file_buffer, decompress_file_buffer_size * sizeof(uint64_t), 0};
 
     size_t result = ZSTD_decompressStream(dstream, &output, &input);
 
     if (ZSTD_isError(result)) {
       printf("Decompress failed: %s\n", ZSTD_getErrorName(result));
-      ZSTD_freeDStream(dstream);
-      free(compress_file_buffer);
-      free(decompress_file_buffer);
-
-      return -1;
+      break;
     }
-
-    if (output.pos == 0) {
+    if (output.pos > load_size - total_write_size) {
+      printf("Binary size larger than memory\n");
       break;
     }
 
-    assert(decompress_file_buffer_size * sizeof(uint64_t) == output.pos);
-
-    for (uint64_t x = 0; x < decompress_file_buffer_size; x++) {
-      pmem_current = (uint64_t *)(pmem_start + total_write_size) + x;
-      uint64_t read_data = *(decompress_file_buffer + x);
-      if (read_data != 0 || *pmem_current != 0) {
-        *pmem_current = read_data;
-      }
+    // Avoid dirtying zero pages, including on a short final block.
+    uint8_t *dest = load_start + total_write_size;
+    if (memcmp(dest, output.dst, output.pos) != 0) {
+      memcpy(dest, output.dst, output.pos);
     }
     total_write_size += output.pos;
-  }
-
-  ZSTD_outBuffer output = {decompress_file_buffer, decompress_file_buffer_size * sizeof(uint64_t), 0};
-  size_t result = ZSTD_decompressStream(dstream, &output, &input);
-  if (ZSTD_isError(result) || output.pos != 0) {
-    printf("Decompress failed: %s\n", ZSTD_getErrorName(result));
-    printf("Binary size larger than memory\n");
-    ZSTD_freeDStream(dstream);
-    free(compress_file_buffer);
-    free(decompress_file_buffer);
-    return -1;
+    if (result == 0) {
+      if (input.pos == input.size && total_write_size != 0) {
+        loaded = total_write_size;
+      } else {
+        printf("Empty Zstd image or trailing data\n");
+      }
+      break;
+    }
+    if (input.pos == before && output.pos == 0) {
+      printf("Truncated Zstd image\n");
+      break;
+    }
   }
 
   ZSTD_freeDStream(dstream);
   free(compress_file_buffer);
   free(decompress_file_buffer);
-
-  return total_write_size;
+  return loaded;
 }
 
 #endif  //  CONFIG_ZSTD_COMPRESS
