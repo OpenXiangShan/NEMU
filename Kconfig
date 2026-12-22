@@ -473,6 +473,15 @@ config FAST_REF
     segmented DiffTest checking. Default execution mode remains SLOW.
     Interpreter optimization is controlled separately by PERF_OPT_SHARE.
 
+config ENABLE_TRACE_EXT
+  bool "Enable E-Trace events for DiffTest"
+  depends on SHARE_REF && ISA_riscv64 && ENGINE_INTERPRETER && !FAST_REF && !PERF_OPT_SHARE
+  default y
+  help
+    Export difftest_trace_ext for instruction and trap events in the
+    ordinary shared reference. Event collection starts when the caller
+    enables it through the callback.
+
 
 
 config DIFFTEST_STORE_COMMIT

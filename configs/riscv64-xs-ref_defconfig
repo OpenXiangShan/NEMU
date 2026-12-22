@@ -2,3 +2,5 @@
 # layer: riscv64/xs/kmh/v3/base.config
 # layer: riscv64/xs/ref.config
 # layer: riscv64/xs/kmh/v3/ref.config
+
+CONFIG_ENABLE_TRACE_EXT=y
