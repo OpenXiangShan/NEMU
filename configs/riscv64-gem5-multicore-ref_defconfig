@@ -2,3 +2,11 @@
 # layer: riscv64/gem5/ref.config
 # layer: fragments/difftest/multicore.config
 # layer: fragments/mem/dedup.config
+
+CONFIG_AC_NONE=y
+CONFIG_RV_CBO=y
+CONFIG_RV_SMSTATEEN=y
+CONFIG_RV_SV48=y
+CONFIG_RV_ZACAS=y
+CONFIG_RV_ZCMOP=y
+CONFIG_RV_ZIMOP=y
