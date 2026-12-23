@@ -152,9 +152,54 @@ static bool jit_verify_any_modified(void) {
 
 /* ==================== Exact Context Key ==================== */
 
+/* Cached (space, flags, ibcache) keyed by mmu_ctx_version (bumped by update_mmu_state()
+ * and trigger_mark_state_dirty()) plus mstatus.FS, avoiding per-entry CSR packing. */
+extern uint64_t mmu_ctx_version;
+extern void tcache_invalidate_jit_icache(void);
+static uint64_t jit_ctx_cached_ver = 0;
+static uint8_t jit_ctx_cached_mask = 0;
+static uint8_t jit_ctx_cached_fs = 0xff;
+static uint64_t jit_ctx_cached_space = 0;
+static uint32_t jit_ctx_cached_flags = 0;
+static void *jit_ctx_cached_ibcache = NULL;
+
+static void jit_ctx_reset(void) {
+  jit_ctx_cached_ver = 0;
+  jit_ctx_cached_ibcache = NULL;
+}
+
+uint64_t jit_ctx_space_fast(void) {
+  uint8_t fs_on = (mstatus->fs != 0) ? 1u : 0u;
+  if (likely(jit_ctx_cached_ver == mmu_ctx_version && jit_ctx_cached_fs == fs_on)) {
+    return jit_ctx_cached_space;
+  }
+  uint8_t mask_shift = jit_tlb_current_mask_shift();
+  uint64_t space;
+  uint32_t flags;
+  jit_ctx_current(mask_shift, &space, &flags);
+  return space;
+}
+
+/* Compact decode-time state key for jit_icache (mode + FS/VS/MS/MPRV). */
+uint8_t jit_ctx_decode_state(void) {
+  return (uint8_t)((cpu.mode & 3u) |
+                   ((mstatus->fs != 0) ? 4u : 0u) |
+                   ((mstatus->vs != 0) ? 8u : 0u) |
+                   ((mstatus->ms != 0) ? 16u : 0u) |
+                   ((mstatus->mprv & 1u) ? 32u : 0u));
+}
+
 /* Pack privilege/MMU/FP/CFI state into a context key so compiled blocks for different
  * satp values or translation/FP flags coexist without flushing across context switches. */
 void jit_ctx_current(uint8_t mask_shift, uint64_t *space_out, uint32_t *flags_out) {
+  uint8_t fs_on = (mstatus->fs != 0) ? 1u : 0u;
+  if (likely(jit_ctx_cached_ver == mmu_ctx_version &&
+             jit_ctx_cached_mask == mask_shift &&
+             jit_ctx_cached_fs == fs_on)) {
+    *space_out = jit_ctx_cached_space;
+    *flags_out = jit_ctx_cached_flags;
+    return;
+  }
   uint32_t flags = (uint32_t)(
       (cpu.mode & 0x3u) |
       ((mstatus->mxr & 0x1u) << 2) |
@@ -162,13 +207,20 @@ void jit_ctx_current(uint8_t mask_shift, uint64_t *space_out, uint32_t *flags_ou
       ((menvcfg->pbmte & 0x1u) << 4) |
       ((menvcfg->adue & 0x1u) << 5) |
       ((mstatus->mprv & 0x1u) << 6) |
-      (((mstatus->fs != 0) ? 1u : 0u) << 7) |
+      ((uint32_t)fs_on << 7) |
       (((uint32_t)mask_shift & 0x1fu) << 8)
   );
 #ifdef CONFIG_RV_CFI
   flags |= (uint32_t)(menvcfg->sse & 0x1u) << 13;
 #endif
-  *space_out = (cpu.mode < MODE_M) ? satp->val : 0;
+  uint64_t space = (cpu.mode < MODE_M) ? satp->val : 0;
+  jit_ctx_cached_ver = mmu_ctx_version;
+  jit_ctx_cached_mask = mask_shift;
+  jit_ctx_cached_fs = fs_on;
+  jit_ctx_cached_space = space;
+  jit_ctx_cached_flags = flags;
+  jit_ctx_cached_ibcache = jit_ibcache_for_ctx(space, flags);
+  *space_out = space;
   *flags_out = flags;
 }
 
@@ -311,6 +363,8 @@ void jit_flush_all(void) {
   jit_x64_flush();
   jit_code_pages_reset();
   jit_verify_reset();
+  jit_ctx_reset();
+  tcache_invalidate_jit_icache();
 }
 
 void jit_flush_code(void) {
@@ -321,11 +375,14 @@ void jit_flush_code(void) {
   jit_x64_flush();
   jit_code_pages_reset();
   jit_verify_reset();
+  jit_ctx_reset();
+  tcache_invalidate_jit_icache();
 }
 
 void jit_on_satp_write(void) {
   if (!jit_exec_initialized) return;
   jit_tlb_flush_all();
+  jit_ctx_reset();
 }
 
 void jit_on_tlb_flush(vaddr_t vaddr) {
@@ -335,6 +392,8 @@ void jit_on_tlb_flush(vaddr_t vaddr) {
     jit_x64_flush();
     jit_code_pages_reset();
     jit_verify_reset();
+    jit_ctx_reset();
+    tcache_invalidate_jit_icache();
   }
 }
 
@@ -562,6 +621,7 @@ static const JitBlock *jit_fetch_and_compile(vaddr_t start_pc, uint64_t ctx_spac
     jit_x64_flush();
     jit_code_pages_reset();
     jit_verify_reset();
+    jit_ctx_reset();
     jit_x64_compile_block(buf, exec_ids, count, ctx_space, ctx_flags, &blk);
   }
   if (blk != NULL && !(blk->span_flags & JIT_NEGATIVE)) {
@@ -596,16 +656,28 @@ int jit_try_execute(int *n_remain, bool allow_jit) {
     return 0;
   }
 
-  uint8_t mask_shift = jit_tlb_current_mask_shift();
-  JitMemoryContext ctx;
-  if (!jit_tlb_prepare_context(&ctx, mask_shift)) return 0;
-
-  if (unlikely(!jit_exec_initialized)) jit_init();
-  if (unlikely(!jit_is_enabled)) return 0;
-
+  uint8_t mask_shift;
   uint64_t ctx_space;
   uint32_t ctx_flags;
-  jit_ctx_current(mask_shift, &ctx_space, &ctx_flags);
+  void *ibcache;
+  uint8_t fs_on = (mstatus->fs != 0) ? 1u : 0u;
+  if (likely(jit_exec_initialized &&
+             jit_ctx_cached_ver == mmu_ctx_version &&
+             jit_ctx_cached_fs == fs_on &&
+             jit_ctx_cached_ibcache != NULL)) {
+    mask_shift = jit_ctx_cached_mask;
+    ctx_space = jit_ctx_cached_space;
+    ctx_flags = jit_ctx_cached_flags;
+    ibcache = jit_ctx_cached_ibcache;
+  } else {
+    mask_shift = jit_tlb_current_mask_shift();
+    JitMemoryContext probe;
+    if (!jit_tlb_prepare_context(&probe, mask_shift)) return 0;
+    if (unlikely(!jit_exec_initialized)) jit_init();
+    if (unlikely(!jit_is_enabled)) return 0;
+    jit_ctx_current(mask_shift, &ctx_space, &ctx_flags);
+    ibcache = jit_ctx_cached_ibcache;
+  }
 
   vaddr_t cur_pc = cpu.pc;
   const JitBlock *blk = jit_blk_find(cur_pc, ctx_space, ctx_flags);
@@ -616,7 +688,8 @@ int jit_try_execute(int *n_remain, bool allow_jit) {
     return 0;
   }
 
-  void *ibcache = jit_ibcache_for_ctx(ctx_space, ctx_flags);
+  JitMemoryContext ctx;
+  if (unlikely(!jit_tlb_prepare_context(&ctx, mask_shift))) return 0;
   ctx.ibcache = ibcache;
 
   bool ran_any = false;

@@ -148,7 +148,36 @@ static void tcache_bb_fetch(Decode *_this, int is_taken, vaddr_t jpc) {
 
 static Decode ex = {};
 
+#ifdef CONFIG_RISCV_JIT
+extern uint64_t jit_ctx_space_fast(void);
+extern uint8_t jit_ctx_decode_state(void);
+#define JIT_ICACHE_SIZE 4096u
+#define JIT_ICACHE_MASK (JIT_ICACHE_SIZE - 1u)
+typedef struct {
+  vaddr_t pc;
+  uint64_t ctx_space;
+  uint32_t gen;
+  uint8_t decode_state;
+  Decode pair[2];
+} JitInterpSlot;
+static JitInterpSlot jit_icache[JIT_ICACHE_SIZE];
+static uint32_t jit_icache_gen = 1;
+
+void tcache_invalidate_jit_icache(void) {
+  if (unlikely(++jit_icache_gen == 0)) {
+    memset(jit_icache, 0, sizeof(jit_icache));
+    jit_icache_gen = 1;
+  }
+}
+
+bool tcache_is_jit_icache_next(const Decode *s) {
+  uintptr_t off = (uintptr_t)s - (uintptr_t)jit_icache;
+  return off < sizeof(jit_icache) && s->EHelper == g_exec_nemu_decode;
+}
+#endif
+
 void tcache_flush() {
+  IFDEF(CONFIG_RISCV_JIT, tcache_invalidate_jit_icache());
   tc_idx = 0;
   bb_idx = 0;
   memset(bb_list, -1, sizeof(bb_list));
@@ -263,7 +292,7 @@ static bool tcache_bb_has_headroom(int need) {
   return p != NULL;
 }
 
-Decode *tcache_enter_pc(vaddr_t pc) {
+Decode *tcache_park_pc(vaddr_t pc) {
   if (bb_now != NULL) {
     tc_idx = (int)(bb_now - tcache_pool);
     bb_now = bb_now_record = NULL;
@@ -284,6 +313,53 @@ Decode *tcache_enter_pc(vaddr_t pc) {
   }
   tcache_handle_exception(pc);
   return ex.tnext;
+}
+
+Decode *tcache_enter_pc(vaddr_t pc) {
+  if (unlikely(MUXDEF(CONFIG_RVH, cpu.v, false) || cpu.mode >= MODE_M)) {
+    return tcache_park_pc(pc);
+  }
+  if (bb_now != NULL) {
+    tc_idx = (int)(bb_now - tcache_pool);
+    bb_now = bb_now_record = NULL;
+  }
+  if (ex.tnext != NULL &&
+      (uintptr_t)ex.tnext - (uintptr_t)tcache_bb_pool < sizeof(tcache_bb_pool)) {
+    tcache_bb_free(ex.tnext);
+    ex.tnext = NULL;
+  }
+  uint64_t space = jit_ctx_space_fast();
+  uint8_t decode_state = jit_ctx_decode_state();
+  JitInterpSlot *slot = &jit_icache[(pc >> 1) & JIT_ICACHE_MASK];
+  if (likely(slot->gen == jit_icache_gen && slot->pc == pc &&
+             slot->ctx_space == space && slot->decode_state == decode_state)) {
+    save_globals(&slot->pair[0]);
+    tcache_state = TCACHE_RUNNING;
+    return &slot->pair[0];
+  }
+  static Decode tmp;
+  memset(&tmp, 0, sizeof(tmp));
+  tmp.pc = pc;
+  tmp.snpc = pc;
+  tmp.idx_in_bb = 1;
+  save_globals(&tmp);
+  fetch_decode(&tmp, pc);
+  if (tmp.type == INSTR_TYPE_N) {
+    slot->pc = pc;
+    slot->ctx_space = space;
+    slot->gen = jit_icache_gen;
+    slot->decode_state = decode_state;
+    slot->pair[0] = tmp;
+    memset(&slot->pair[1], 0, sizeof(slot->pair[1]));
+    slot->pair[1].pc = tmp.snpc;
+    slot->pair[1].snpc = tmp.snpc;
+    slot->pair[1].EHelper = g_exec_nemu_decode;
+    slot->pair[1].idx_in_bb = 0;
+    save_globals(&slot->pair[0]);
+    tcache_state = TCACHE_RUNNING;
+    return &slot->pair[0];
+  }
+  return tcache_park_pc(pc);
 }
 #endif
 

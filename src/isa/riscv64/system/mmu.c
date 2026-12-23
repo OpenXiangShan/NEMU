@@ -914,6 +914,12 @@ int get_hyperinst_mmu_state() {
 #endif
 
 #ifdef CONFIG_PERF_OPT_SHARE
+bool hosttlb_fast_data_ok = false;
+bool hosttlb_fast_ifetch_ok = false;
+#endif
+uint64_t mmu_ctx_version = 1;
+
+#ifdef CONFIG_PERF_OPT_SHARE
 static __attribute__((noinline)) void isa_hosttlb_sync(
     uint64_t *cached_satp, uint16_t *cached_context, uint16_t context) {
   static uint16_t cached_common = UINT16_MAX;
@@ -1231,6 +1237,16 @@ int update_mmu_state() {
 #ifdef CONFIG_RVH
   hyperinst_mmu_state = update_hyperinst_mmu_state_internal();
 #endif
+#ifdef CONFIG_PERF_OPT_SHARE
+  bool base_ok = !ISDEF(CONFIG_RV_MBMC) && ref_is_fast() &&
+                 !(MUXDEF(CONFIG_RVH, (cpu.v || (get_mprv() && mstatus->mpv)), false));
+  hosttlb_fast_ifetch_ok = base_ok;
+  hosttlb_fast_data_ok = base_ok && !get_mprv();
+  if (base_ok) {
+    (void)isa_hosttlb_check(MEM_TYPE_IFETCH);
+  }
+#endif
+  ++mmu_ctx_version;
   return (data_mmu_state ^ data_mmu_state_old) ? true : false;
 }
 

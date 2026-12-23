@@ -508,20 +508,24 @@ uint64_t per_bb_profile(Decode *prev_s, Decode *s) {
 #ifdef CONFIG_RISCV_JIT
 static __attribute__((noinline)) Decode *cpu_exec_try_jit(Decode *s, bool jit_allow, bool *exhausted) {
   extern Decode *tcache_enter_pc(vaddr_t pc);
+  extern Decode *tcache_park_pc(vaddr_t pc);
+  extern bool tcache_is_jit_icache_next(const Decode *s);
   cpu.pc = s->pc;
   int jit_rc = jit_try_execute(&n_remain, jit_allow);
   if (jit_rc == 1) {
     if (unlikely(n_remain <= 0)) {
-      save_globals(tcache_enter_pc(cpu.pc));
+      save_globals(tcache_park_pc(cpu.pc));
       *exhausted = true;
       return s;
     }
     if (unlikely(g_sys_state_flag & SYS_STATE_FLUSH_TCACHE)) {
       s = tcache_handle_flush(cpu.pc);
       g_sys_state_flag &= ~SYS_STATE_FLUSH_TCACHE;
-    } else if (s->pc != cpu.pc) {
+    } else if (s->pc != cpu.pc || tcache_is_jit_icache_next(s)) {
       s = tcache_enter_pc(cpu.pc);
     }
+  } else if (tcache_is_jit_icache_next(s)) {
+    s = tcache_enter_pc(cpu.pc);
   }
   return s;
 }
@@ -588,6 +592,8 @@ static void execute(int n) {
   // main loop
 #ifdef CONFIG_RISCV_JIT
   extern bool tcache_is_running(void);
+  extern Decode *tcache_park_pc(vaddr_t pc);
+  extern bool tcache_is_jit_icache_next(const Decode *s);
   const bool jit_allow = !per_bb_profile_active &&
                          !MUXDEF(CONFIG_TDATA1_ICOUNT, use_icount_dispatch, false);
   if (unlikely(cpu.mode < MODE_M && jit_allow && tcache_is_running())) {
@@ -627,6 +633,23 @@ static void execute(int n) {
 #include "isa-exec.h"
 
     def_EHelper(nemu_decode) {
+#ifdef CONFIG_RISCV_JIT
+      if (unlikely(tcache_is_jit_icache_next(s))) {
+        IFDEF(CONFIG_INSTR_CNT_BY_BB, n_remain -= (s - 1)->idx_in_bb);
+        if (unlikely(n_remain <= 0)) {
+          save_globals(tcache_park_pc(s->pc));
+          return;
+        }
+        if (likely(cpu.mode < MODE_M && jit_allow)) {
+          bool jit_exhausted = false;
+          s = cpu_exec_try_jit(s, jit_allow, &jit_exhausted);
+          if (jit_exhausted) return;
+        } else {
+          s = tcache_park_pc(s->pc);
+        }
+        continue;
+      }
+#endif
       s = tcache_decode(s);
       continue;
     }
