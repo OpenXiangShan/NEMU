@@ -510,6 +510,7 @@ static __attribute__((noinline)) Decode *cpu_exec_try_jit(Decode *s, bool jit_al
   extern Decode *tcache_enter_pc(vaddr_t pc);
   extern Decode *tcache_park_pc(vaddr_t pc);
   extern bool tcache_is_jit_icache_next(const Decode *s);
+  extern void tcache_mark_jit_icache_multi_neg(const Decode *s);
   cpu.pc = s->pc;
   int jit_rc = jit_try_execute(&n_remain, jit_allow);
   if (jit_rc == 1) {
@@ -525,6 +526,7 @@ static __attribute__((noinline)) Decode *cpu_exec_try_jit(Decode *s, bool jit_al
       s = tcache_enter_pc(cpu.pc);
     }
   } else if (tcache_is_jit_icache_next(s)) {
+    if (jit_rc == 0) tcache_mark_jit_icache_multi_neg(s);
     s = tcache_enter_pc(cpu.pc);
   }
   return s;
