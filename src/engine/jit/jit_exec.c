@@ -154,8 +154,6 @@ static bool jit_verify_any_modified(void) {
 
 /* Cached (space, flags, ibcache) keyed by mmu_ctx_version (bumped by update_mmu_state()
  * and trigger_mark_state_dirty()) plus mstatus.FS, avoiding per-entry CSR packing. */
-extern uint64_t mmu_ctx_version;
-extern void tcache_invalidate_jit_icache(void);
 static uint64_t jit_ctx_cached_ver = 0;
 static uint8_t jit_ctx_cached_mask = 0;
 static uint8_t jit_ctx_cached_fs = 0xff;
@@ -190,6 +188,9 @@ uint8_t jit_ctx_decode_state(void) {
 }
 
 bool jit_pc_is_negative(vaddr_t pc) {
+  if (unlikely(MUXDEF(CONFIG_TDATA1_MCONTROL6, trigger_mcontrol6_active(cpu.TM), false))) {
+    return false;
+  }
   uint8_t fs_on = (mstatus->fs != 0) ? 1u : 0u;
   uint64_t space;
   uint32_t flags;

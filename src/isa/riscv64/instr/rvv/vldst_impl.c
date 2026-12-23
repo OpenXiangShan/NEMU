@@ -259,6 +259,7 @@ void set_vec_load_difftest_info(int fn, int len) {
 #endif // CONFIG_MULTICORE_DIFF
 
 #if (defined(CONFIG_PERF_OPT_SHARE) || defined(CONFIG_PERF_OPT)) && defined(CONFIG_RISCV_JIT)
+#define RVV_JIT_RAM_FASTPATH 1
 static bool try_vload_ram(Decode *s, unsigned vd, vaddr_t base, uint64_t first, uint64_t size, bool whole);
 static bool try_vstore_ram(unsigned vd, vaddr_t base, unsigned first, unsigned size, unsigned width);
 #endif
@@ -310,7 +311,7 @@ void vld(Decode *s, int mode, int mmu_mode) {
   IFDEF(CONFIG_MULTICORE_DIFF, init_vec_load_difftest_info(emul, vd));
 
   bool fast_vle = false;
-#if (defined(CONFIG_PERF_OPT_SHARE) || defined(CONFIG_PERF_OPT)) && defined(CONFIG_RISCV_JIT)
+#ifdef RVV_JIT_RAM_FASTPATH
   if (!ISDEF(CONFIG_MULTICORE_DIFF) && !ISDEF(CONFIG_AME_MEM_ACCESS_CHECK) &&
       mmu_mode == MMU_TRANSLATE && mode == MODE_UNIT && nf == 1 && s->vm &&
       s->v_width == (1u << eew) && vl_val <= ((emul * (VLEN / 8)) >> eew) &&
@@ -328,7 +329,7 @@ void vld(Decode *s, int mode, int mmu_mode) {
   Logm("vld start_addr: %#lx, v_width: %u, vl_val: %lu, vle size=%lu, vstart->val: %lu, nf=%lu",
       base_addr, s->v_width, vl_val, vle_size, vstart->val, nf);
 
-  if (is_unit_stride && nf == 1 && vl_val > vstart->val && vtype->vlmul < 4 && !cross_page) {
+  if (!fast_vle && is_unit_stride && nf == 1 && vl_val > vstart->val && vtype->vlmul < 4 && !cross_page) {
     s->last_access_host_addr = NULL;
     extern void dummy_vaddr_data_read(struct Decode *s, vaddr_t addr, int len, int mmu_mode);
     dummy_vaddr_data_read(s, start_addr, s->v_width, mmu_mode);
@@ -608,7 +609,7 @@ void vst(Decode *s, int mode, int mmu_mode) {
   vd = id_dest->reg;
 
   bool fast_vse = false;
-#if (defined(CONFIG_PERF_OPT_SHARE) || defined(CONFIG_PERF_OPT)) && defined(CONFIG_RISCV_JIT)
+#ifdef RVV_JIT_RAM_FASTPATH
   if (!ISDEF(DEBUG_FAST_VSE) &&
       (!ISDEF(CONFIG_DIFFTEST_STORE_COMMIT) || ref_is_fast()) &&
       !ISDEF(CONFIG_AME_MEM_ACCESS_CHECK) && mmu_mode == MMU_TRANSLATE &&
@@ -617,7 +618,6 @@ void vst(Decode *s, int mode, int mmu_mode) {
       vstart->val < vl_val &&
       try_vstore_ram(vd, base_addr, vstart->val, vl_val, s->v_width)) {
     fast_vse = true;
-    g_nr_vst_unit_optimized++;
   }
 #endif
 
@@ -628,7 +628,7 @@ void vst(Decode *s, int mode, int mmu_mode) {
   __attribute__((unused)) bool cross_page = last_addr / PAGE_SIZE != start_addr / PAGE_SIZE;
   uint8_t masks[VLMAX_8] = {0};
 
-  if (is_unit_stride && nf == 1 && vl_val > vstart->val && vtype->vlmul < 4 && !cross_page) {
+  if (!fast_vse && is_unit_stride && nf == 1 && vl_val > vstart->val && vtype->vlmul < 4 && !cross_page) {
     assert(vl_val <= VLEN);
     uint8_t invert_masks[VLMAX_8] = {0};
 
@@ -697,9 +697,9 @@ void vst(Decode *s, int mode, int mmu_mode) {
       fast_vse = true; // skip all operations
     }
   }
+#endif // !CONFIG_SHARE && !CONFIG_TDATA1_MCONTROL6
 
   g_nr_vst_unit_optimized += fast_vse;
-#endif // !CONFIG_SHARE && !CONFIG_TDATA1_MCONTROL6
 
   // We enter this block if we are not able to optimize the store or we are debugging fast VSE
   if (!fast_vse || ISDEF(DEBUG_FAST_VSE)) {  // this block is the original slow path
@@ -828,7 +828,7 @@ static void isa_whole_reg_check(uint64_t vd, uint64_t nfields) {
   }
 }
 
-#if (defined(CONFIG_PERF_OPT_SHARE) || defined(CONFIG_PERF_OPT)) && defined(CONFIG_RISCV_JIT)
+#ifdef RVV_JIT_RAM_FASTPATH
 extern bool vaddr_read_uses_builtin(void);
 extern bool vaddr_write_uses_builtin(void);
 
@@ -841,7 +841,7 @@ static bool try_vload_ram(Decode *s, unsigned vd, vaddr_t base, uint64_t first, 
   const vaddr_t last_elem = base + (size - 1) * width;
   const vaddr_t last_byte = start + bytes - 1;
   if (last_byte < start || !vaddr_read_uses_builtin()) return false;
-  if (ISDEF(CONFIG_VECTOR_AC_SOFT) && (start & (width - 1))) return false;
+  if ((ISDEF(CONFIG_VECTOR_AC_SOFT) || ISDEF(CONFIG_AC_SOFT)) && (start & (width - 1))) return false;
 
   unsigned char *dest = (unsigned char *)&cpu.vr + vd * (VLEN / 8) + first * width;
   if (likely(((start ^ last_byte) & ~(vaddr_t)PAGE_MASK) == 0)) {
@@ -899,7 +899,7 @@ static bool try_vstore_ram(unsigned vd, vaddr_t base, unsigned first, unsigned s
   const vaddr_t last_elem = base + (size - 1) * width;
   const vaddr_t last_byte = start + bytes - 1;
   if (last_byte < start || !vaddr_write_uses_builtin()) return false;
-  if (ISDEF(CONFIG_VECTOR_AC_SOFT) && (start & (width - 1))) return false;
+  if ((ISDEF(CONFIG_VECTOR_AC_SOFT) || ISDEF(CONFIG_AC_SOFT)) && (start & (width - 1))) return false;
   const uint8_t *src = (const unsigned char *)&cpu.vr + vd * (VLEN / 8) + first * width;
 
 #ifndef CONFIG_SHARE
@@ -1008,8 +1008,9 @@ void vlr(Decode *s, int mmu_mode) {
   IFDEF(CONFIG_MULTICORE_DIFF, init_vec_load_difftest_info(len, vd));
   isa_whole_reg_check(vd, len);
 
-#if (defined(CONFIG_PERF_OPT_SHARE) || defined(CONFIG_PERF_OPT)) && defined(CONFIG_RISCV_JIT)
-  if (!ISDEF(CONFIG_MULTICORE_DIFF) && mmu_mode == MMU_TRANSLATE && vstart->val < size &&
+#ifdef RVV_JIT_RAM_FASTPATH
+  if (!ISDEF(CONFIG_MULTICORE_DIFF) && !ISDEF(CONFIG_AME_MEM_ACCESS_CHECK) &&
+      mmu_mode == MMU_TRANSLATE && vstart->val < size &&
       try_vload_ram(s, vd, base_addr, vstart->val, size, true)) {
     vstart->val = 0;
     cpu.isVldst = false;
@@ -1091,7 +1092,7 @@ void vsr(Decode *s, int mmu_mode) {
   if (vstart->val != 0) vp_set_dirty();
 
   cpu.isVecUnitStore = true;
-#if (defined(CONFIG_PERF_OPT_SHARE) || defined(CONFIG_PERF_OPT)) && defined(CONFIG_RISCV_JIT)
+#ifdef RVV_JIT_RAM_FASTPATH
   if ((!ISDEF(CONFIG_DIFFTEST_STORE_COMMIT) || ref_is_fast()) &&
       !ISDEF(CONFIG_AME_MEM_ACCESS_CHECK) &&
       mmu_mode == MMU_TRANSLATE && vstart->val < size &&
@@ -1138,7 +1139,7 @@ void vsr(Decode *s, int mmu_mode) {
     }
   }
 
-#if (defined(CONFIG_PERF_OPT_SHARE) || defined(CONFIG_PERF_OPT)) && defined(CONFIG_RISCV_JIT)
+#ifdef RVV_JIT_RAM_FASTPATH
 finish:
 #endif
   vstart->val = 0;
@@ -1195,7 +1196,7 @@ void vldff(Decode *s, int mode, int mmu_mode) {
   IFDEF(CONFIG_MULTICORE_DIFF, init_vec_load_difftest_info(emul, vd));
 
   bool fast_vle = false;
-#if (defined(CONFIG_PERF_OPT_SHARE) || defined(CONFIG_PERF_OPT)) && defined(CONFIG_RISCV_JIT)
+#ifdef RVV_JIT_RAM_FASTPATH
   if (!ISDEF(CONFIG_MULTICORE_DIFF) && !ISDEF(CONFIG_AME_MEM_ACCESS_CHECK) &&
       mmu_mode == MMU_TRANSLATE && mode == MODE_UNIT && nf == 1 && s->vm &&
       s->v_width == (1u << eew) && vl_val <= ((emul * (VLEN / 8)) >> eew) &&

@@ -379,6 +379,11 @@ static bool manual_cpt_quit = false;
         IFDEF(CONFIG_INSTR_CNT_BY_BB, n_remain -= s->idx_in_bb);               \
         s = tcache_handle_flush(s->snpc);                                      \
         save_globals(executed_s);                                              \
+      } else if (MUXDEF(CONFIG_RISCV_JIT, tcache_in_jit_icache(s), false)) {   \
+        Decode *executed_s = s;                                                \
+        IFDEF(CONFIG_INSTR_CNT_BY_BB, n_remain -= s->idx_in_bb);               \
+        s = tcache_park_pc(s->snpc);                                           \
+        save_globals(executed_s);                                              \
       } else {                                                                 \
         /* BB has not end, but BATCH is about to end. */                       \
         /* Record unsettled instruction number for feature flush. */           \
@@ -507,10 +512,6 @@ uint64_t per_bb_profile(Decode *prev_s, Decode *s) {
 
 #ifdef CONFIG_RISCV_JIT
 static __attribute__((noinline)) Decode *cpu_exec_try_jit(Decode *s, bool jit_allow, bool *exhausted) {
-  extern Decode *tcache_enter_pc(vaddr_t pc);
-  extern Decode *tcache_park_pc(vaddr_t pc);
-  extern bool tcache_is_jit_icache_next(const Decode *s);
-  extern void tcache_mark_jit_icache_multi_neg(const Decode *s);
   cpu.pc = s->pc;
   int jit_rc = jit_try_execute(&n_remain, jit_allow);
   if (jit_rc == 1) {
@@ -526,7 +527,7 @@ static __attribute__((noinline)) Decode *cpu_exec_try_jit(Decode *s, bool jit_al
       s = tcache_enter_pc(cpu.pc);
     }
   } else if (tcache_is_jit_icache_next(s)) {
-    if (jit_rc == 0) tcache_mark_jit_icache_multi_neg(s);
+    tcache_mark_jit_icache_multi_neg(s);
     s = tcache_enter_pc(cpu.pc);
   }
   return s;
@@ -576,7 +577,8 @@ static void execute(int n) {
     g_exec_table = exec_table;
   }
 #ifdef CONFIG_PERF_OPT_SHARE
-  else if (unlikely(s->pc != cpu.pc || (g_sys_state_flag & SYS_STATE_FLUSH_TCACHE))) {
+  else if (unlikely(s->pc != cpu.pc || (g_sys_state_flag & SYS_STATE_FLUSH_TCACHE) ||
+                    MUXDEF(CONFIG_RISCV_JIT, tcache_in_jit_icache(s), false))) {
     s = tcache_handle_flush(cpu.pc);
     g_sys_state_flag &= ~SYS_STATE_FLUSH_TCACHE;
   }
@@ -593,9 +595,6 @@ static void execute(int n) {
 
   // main loop
 #ifdef CONFIG_RISCV_JIT
-  extern bool tcache_is_running(void);
-  extern Decode *tcache_park_pc(vaddr_t pc);
-  extern bool tcache_is_jit_icache_next(const Decode *s);
   const bool jit_allow = !per_bb_profile_active &&
                          !MUXDEF(CONFIG_TDATA1_ICOUNT, use_icount_dispatch, false);
   if (unlikely(cpu.mode < MODE_M && jit_allow && tcache_is_running())) {
@@ -722,7 +721,11 @@ static void execute(int n) {
     save_globals(s);
     debug_difftest(this_s, s);
 #if defined(CONFIG_PERF_OPT_SHARE) && defined(CONFIG_INSTR_CNT_BY_INSTR)
-    if (unlikely(n_remain <= 0)) return;
+    if (unlikely(n_remain <= 0)) {
+      IFDEF(CONFIG_RISCV_JIT,
+            if (unlikely(tcache_in_jit_icache(s))) save_globals(tcache_park_pc(s->pc)));
+      return;
+    }
 #endif
 #ifdef CONFIG_TDATA1_ICOUNT
     // Return to the dispatch loop at the end of the shared instruction path.

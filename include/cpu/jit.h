@@ -21,7 +21,10 @@
  * and the self-contained x86-64 JIT engine under src/engine/jit/. */
 #include <common.h>
 
+struct Decode;
+
 #ifdef CONFIG_RISCV_JIT
+extern uint64_t mmu_ctx_version;
 void jit_init(void);
 void jit_set_enabled(bool enabled);
 void jit_get_stats(uint64_t dest[3]);
@@ -32,8 +35,18 @@ void jit_on_satp_write(void);     /* SATP write: flush JIT-TLB while keeping key
 /* Returns: 0 = not handled (stay in interpreter), 1 = executed native instructions. */
 int jit_try_execute(int *n_remain, bool allow_jit);
 void jit_log_stats(void);
+uint64_t jit_ctx_space_fast(void);
+uint8_t jit_ctx_decode_state(void);
+bool jit_pc_is_negative(vaddr_t pc);
 const uint8_t *jit_rvv_load_pointer(vaddr_t raw_addr, unsigned size);
 uint8_t *jit_rvv_store_pointer(vaddr_t raw_addr, unsigned size);
+bool tcache_is_running(void);
+struct Decode *tcache_enter_pc(vaddr_t pc);
+struct Decode *tcache_park_pc(vaddr_t pc);
+void tcache_invalidate_jit_icache(void);
+bool tcache_in_jit_icache(const struct Decode *s);
+bool tcache_is_jit_icache_next(const struct Decode *s);
+void tcache_mark_jit_icache_multi_neg(const struct Decode *s);
 #else
 static inline void jit_init(void) {}
 static inline void jit_set_enabled(bool enabled) { (void)enabled; }
@@ -48,6 +61,8 @@ static inline int jit_try_execute(int *n_remain, bool allow_jit) {
   (void)n_remain; (void)allow_jit; return 0;
 }
 static inline void jit_log_stats(void) {}
+static inline struct Decode *tcache_park_pc(vaddr_t pc) { (void)pc; return NULL; }
+static inline bool tcache_in_jit_icache(const struct Decode *s) { (void)s; return false; }
 #endif
 
 #endif

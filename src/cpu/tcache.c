@@ -15,6 +15,7 @@
 
 #include <cpu/decode.h>
 #include <cpu/cpu.h>
+#include <cpu/jit.h>
 
 #if defined(CONFIG_PERF_OPT) || defined(CONFIG_PERF_OPT_SHARE)
 
@@ -149,9 +150,6 @@ static void tcache_bb_fetch(Decode *_this, int is_taken, vaddr_t jpc) {
 static Decode ex = {};
 
 #ifdef CONFIG_RISCV_JIT
-extern uint64_t jit_ctx_space_fast(void);
-extern uint8_t jit_ctx_decode_state(void);
-extern bool jit_pc_is_negative(vaddr_t pc);
 #define JIT_ICACHE_SIZE 4096u
 #define JIT_ICACHE_MASK (JIT_ICACHE_SIZE - 1u)
 #define JIT_RUN_POOL_SIZE 8192u
@@ -374,32 +372,40 @@ Decode *tcache_enter_pc(vaddr_t pc) {
         Decode *base = &jit_run_pool[jit_run_used];
         base[0] = slot->pair[0];
         base[0].idx_in_bb = 1;
-        unsigned len = 1;
-        vaddr_t cur = base[0].snpc;
+        volatile unsigned len = 1;
+        volatile vaddr_t cur = base[0].snpc;
         vaddr_t page = pc & ~(vaddr_t)0xfffu;
-        while (len < JIT_RUN_MAX_LEN &&
-               (cur & ~(vaddr_t)0xfffu) == page &&
-               (cur & 0xfffu) <= (4096u - 4u) &&
-               jit_pc_is_negative(cur)) {
-          static Decode rtmp;
-          memset(&rtmp, 0, sizeof(rtmp));
-          rtmp.pc = cur;
-          rtmp.snpc = cur;
-          rtmp.idx_in_bb = (int)(len + 1);
-          save_globals(&rtmp);
-          fetch_decode(&rtmp, cur);
-          if (rtmp.type != INSTR_TYPE_N ||
-              !jit_run_instr_safe(rtmp.isa.instr.val)) break;
-          base[len++] = rtmp;
-          cur = rtmp.snpc;
+        int cause = 0;
+        PUSH_CONTEXT(&cause);
+        if (cause == 0) {
+          while (len < JIT_RUN_MAX_LEN &&
+                 (cur & ~(vaddr_t)0xfffu) == page &&
+                 (cur & 0xfffu) <= (4096u - 4u) &&
+                 jit_pc_is_negative(cur)) {
+            static Decode rtmp;
+            memset(&rtmp, 0, sizeof(rtmp));
+            rtmp.pc = cur;
+            rtmp.snpc = cur;
+            rtmp.idx_in_bb = (int)(len + 1);
+            save_globals(&rtmp);
+            fetch_decode(&rtmp, cur);
+            if (rtmp.type != INSTR_TYPE_N ||
+                !jit_run_instr_safe(rtmp.isa.instr.val)) break;
+            base[len] = rtmp;
+            len = len + 1u;
+            cur = rtmp.snpc;
+          }
         }
-        if (len > 1) {
-          memset(&base[len], 0, sizeof(base[len]));
-          base[len].pc = cur;
-          base[len].snpc = cur;
-          base[len].EHelper = g_exec_nemu_decode;
-          base[len].idx_in_bb = 0;
-          jit_run_used += len + 1u;
+        pop_context();
+        unsigned final_len = len;
+        vaddr_t final_cur = cur;
+        if (cause == 0 && final_len > 1) {
+          memset(&base[final_len], 0, sizeof(base[final_len]));
+          base[final_len].pc = final_cur;
+          base[final_len].snpc = final_cur;
+          base[final_len].EHelper = g_exec_nemu_decode;
+          base[final_len].idx_in_bb = 0;
+          jit_run_used += final_len + 1u;
           slot->run = base;
         }
       }

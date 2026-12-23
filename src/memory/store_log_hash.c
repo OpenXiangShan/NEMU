@@ -87,8 +87,11 @@ void append_unit(uint64_t addr, const uint8_t *src, unsigned count, unsigned wid
   }
 }
 
+/* Caller must pass width in {1,2,4,8} and addr aligned to width (each element stays within an 8B record). */
 void store_log_hash_update_unit(uint64_t addr, const uint8_t *src, unsigned count, unsigned width) {
   if (!hash_enabled) return;
+  assert(width == 1 || width == 2 || width == 4 || width == 8);
+  assert((addr & (width - 1)) == 0);
   switch (width) {
     case 1: append_unit(addr, src, count, 1); break;
     case 2: append_unit(addr, src, count, 2); break;

@@ -112,6 +112,10 @@ static inline bool hosttlb_cacheable(int type) {
 #ifdef CONFIG_PERF_OPT_SHARE
   extern bool hosttlb_fast_data_ok;
   extern bool hosttlb_fast_ifetch_ok;
+#ifdef CONFIG_RVH
+  extern bool hld_st;
+  if (unlikely(hld_st)) return false;
+#endif
   return (type == MEM_TYPE_IFETCH ? hosttlb_fast_ifetch_ok : hosttlb_fast_data_ok) &&
          !cpu.amo && !cpu.guided_exec &&
          !MUXDEF(CONFIG_RV_CFI, cpu.shadow_stack_access || cpu.cbo_access, false);

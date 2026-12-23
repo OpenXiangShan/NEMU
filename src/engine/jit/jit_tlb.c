@@ -154,7 +154,6 @@ void jit_tlb_init(void) {
   jit_tlb_initialized = true;
 }
 
-extern uint64_t mmu_ctx_version;
 static uint64_t jit_tlb_cached_ver = 0;
 static bool jit_tlb_cached_ok = false;
 static uint8_t jit_tlb_cached_mask_shift = 0;
@@ -306,11 +305,7 @@ static bool jit_tlb_prepare_slow(JitMemoryContext *context, uint8_t mask_shift) 
   return true;
 }
 
-bool jit_tlb_prepare_context(JitMemoryContext *context, uint8_t mask_shift) {
-#ifdef CMO_WRITE_WATCH
-  /* Fall back to interpreter/hosttlb_write while any CBO.INVAL line is watched. */
-  if (unlikely(cmo_write_watch_filter != 0)) return false;
-#endif
+static inline bool jit_tlb_ensure_cached(uint8_t mask_shift) {
   if (unlikely(jit_tlb_cached_ver != mmu_ctx_version ||
                jit_tlb_cached_mask_shift != mask_shift ||
                jit_tlb_cached_ctx.generation != jit_tlb_generation)) {
@@ -327,6 +322,15 @@ bool jit_tlb_prepare_context(JitMemoryContext *context, uint8_t mask_shift) {
                MUXDEF(CONFIG_RV_CFI, cpu.shadow_stack_access || cpu.cbo_access, false))) {
     return false;
   }
+  return true;
+}
+
+bool jit_tlb_prepare_context(JitMemoryContext *context, uint8_t mask_shift) {
+#ifdef CMO_WRITE_WATCH
+  /* Fall back to interpreter/hosttlb_write while any CBO.INVAL line is watched. */
+  if (unlikely(cmo_write_watch_filter != 0)) return false;
+#endif
+  if (unlikely(!jit_tlb_ensure_cached(mask_shift))) return false;
   *context = jit_tlb_cached_ctx;
 #ifdef CONFIG_PERF_OPT_SHARE
   if (MUXDEF(CONFIG_STORE_LOG, dynamic_config.enable_store_log, false)) {
@@ -396,22 +400,7 @@ static uint8_t *jit_rvv_try_ptr(vaddr_t raw_addr, unsigned size, bool is_write) 
 #ifdef CMO_WRITE_WATCH
   if (is_write && unlikely(cmo_write_watch_filter != 0)) return NULL;
 #endif
-  if (unlikely(jit_tlb_cached_ver != mmu_ctx_version ||
-               jit_tlb_cached_ctx.generation != jit_tlb_generation)) {
-    uint8_t mask_shift = jit_tlb_current_mask_shift();
-    jit_tlb_cached_ok = jit_tlb_prepare_slow(&jit_tlb_cached_ctx, mask_shift);
-    jit_tlb_cached_mask_shift = mask_shift;
-    jit_tlb_cached_ver =
-        (jit_tlb_cached_ok && !MUXDEF(CONFIG_SHARE, dynamic_config.debug_difftest, false))
-            ? mmu_ctx_version : 0;
-  }
-  if (unlikely(!jit_tlb_cached_ok || cpu.amo ||
-               IFDEF(CONFIG_GUIDED_EXEC, cpu.guided_exec ||)
-               IFDEF(CONFIG_SHARE, dynamic_config.debug_difftest ||)
-               MUXDEF(CONFIG_RVH, ({ extern bool hld_st; extern bool hlvx; hld_st || hlvx; }), false) ||
-               MUXDEF(CONFIG_RV_CFI, cpu.shadow_stack_access || cpu.cbo_access, false))) {
-    return NULL;
-  }
+  if (unlikely(!jit_tlb_ensure_cached(jit_tlb_current_mask_shift()))) return NULL;
   const JitMemoryContext *ctx = &jit_tlb_cached_ctx;
   if (is_write && unlikely(ctx->write_table == NULL)) return NULL;
 
