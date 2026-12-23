@@ -454,7 +454,7 @@ void raise_guest_excep(paddr_t gpaddr, vaddr_t vaddr, int type, bool is_support_
   int ex = EX_LGPF;
   if (type == MEM_TYPE_IFETCH) {
     ex = EX_IGPF;
-  } else if (type == MEM_TYPE_WRITE || cpu.amo) {
+  } else if (type == MEM_TYPE_WRITE || type == MEM_TYPE_MATRIX_WRITE || cpu.amo) {
     ex = EX_SGPF;
   } else {
     ex = EX_LGPF;
@@ -555,6 +555,8 @@ paddr_t gpa_stage(paddr_t gpaddr, vaddr_t vaddr, int type, int trap_type, bool i
     max_level = 3;
   }
   bool pbmte = menvcfg->pbmte;
+  bool is_write = type == MEM_TYPE_WRITE || type == MEM_TYPE_MATRIX_WRITE;
+  bool is_read = type == MEM_TYPE_READ || type == MEM_TYPE_MATRIX_READ;
   word_t pg_base = PGBASE(hgatp->ppn);
   int level;
   word_t p_pte;
@@ -588,7 +590,7 @@ paddr_t gpa_stage(paddr_t gpaddr, vaddr_t vaddr, int type, int trap_type, bool i
 #endif
     pte.val = paddr_read(p_pte, PTE_SIZE,
       type == MEM_TYPE_IFETCH ? MEM_TYPE_IFETCH_READ :
-      type == MEM_TYPE_WRITE ? MEM_TYPE_WRITE_READ : MEM_TYPE_READ,
+      is_write ? MEM_TYPE_WRITE_READ : MEM_TYPE_READ,
       trap_type, MODE_S, vaddr);
 #ifdef CONFIG_RV_CFI
     cpu.shadow_stack_access = old_shadow_stack_access;
@@ -627,11 +629,11 @@ paddr_t gpa_stage(paddr_t gpaddr, vaddr_t vaddr, int type, int trap_type, bool i
 #ifdef CONFIG_RV_CFI
       (cpu.shadow_stack_access && !is_support_vs) ? !(pte.r && pte.w):
 #endif
-      type == MEM_TYPE_READ           ? !pte.r && !mxr_read:
-                                        !(pte.r && pte.w)
+      is_read                            ? !pte.r && !mxr_read:
+                                           !(pte.r && pte.w)
     ) {
       break;
-    } else if (!pte.a || (!pte.d && type == MEM_TYPE_WRITE)) {
+    } else if (!pte.a || (!pte.d && is_write)) {
       // TODO: support hardware a/d update.
       break;
     } else {
