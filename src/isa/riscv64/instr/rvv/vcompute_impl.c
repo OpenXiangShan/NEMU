@@ -16,9 +16,11 @@
 #include "rtl/fp.h"
 #include <common.h>
 #include <stdint.h>
+#include <string.h>
 #ifdef CONFIG_RVV
 
 #include "vcompute_impl.h"
+#include "vcompute_fast.h"
 #include <cpu/cpu.h>
 #include <rtl/fp.h>
 #include "vcommon.h"
@@ -546,6 +548,29 @@ void arithmetic_instr(int opcode, int is_signed, int widening, int narrow, int d
     vp_set_dirty();
     return;
   }
+  if (widening == 0 && narrow == 0 && dest_mask == 1 &&
+      fast_mask_cmp(s, vlmax, opcode, is_signed)) {
+    update_vcsr();
+    rtl_li(s, s0, 0);
+    vcsr_write(IDXVSTART, s0);
+    vp_set_dirty();
+    return;
+  }
+  if (widening == 0 && narrow == 0 && dest_mask == 0 &&
+      fast_samewidth_arith(s, vlmax, opcode, is_signed)) {
+    update_vcsr();
+    goto write_tail;
+  }
+  if (widening == 1 && narrow == 1 && dest_mask == 0 && opcode == ADD &&
+      fast_wide_add_w_e16(s, vlmax, is_signed)) {
+    update_vcsr();
+    goto write_tail;
+  }
+  if (widening == 1 && narrow == 0 && dest_mask == 0 &&
+      fast_widen_arith(s, vlmax, opcode, is_signed)) {
+    update_vcsr();
+    goto write_tail;
+  }
   for(word_t idx = vstart->val; idx < vl->val; idx ++) {
     // mask
     rtlreg_t mask = get_mask(0, idx);
@@ -989,19 +1014,25 @@ void arithmetic_instr(int opcode, int is_signed, int widening, int narrow, int d
       set_vreg(id_dest->reg, idx, *s1, vtype->vsew+widening, vtype->vlmul, 1);
   }
 
+write_tail:
   if (RVV_AGNOSTIC) {
-    if(vtype->vta) {
-      int vlmax = get_vlen_max(vtype->vsew, vtype->vlmul, widening);
-      for(int idx = vl->val; idx < vlmax; idx++) {
-        if (dest_mask == 1)
-          continue;
-        *s1 = (uint64_t) -1;
-        set_vreg(id_dest->reg, idx, *s1, vtype->vsew+widening, vtype->vlmul, 1);
+    if (dest_mask) {
+      unsigned count = (unsigned)vl->val;
+      unsigned vd = id_dest->reg;
+      for (unsigned w = 0; w < VLEN / 64; w++) {
+        unsigned lo = w * 64;
+        if (count <= lo) {
+          cpu.vr[vd]._64[w] = ~UINT64_C(0);
+        } else if (count < lo + 64) {
+          cpu.vr[vd]._64[w] |= (~UINT64_C(0)) << (count - lo);
+        }
       }
-    }
-    if(dest_mask) {
-      for (int idx = vl->val; idx < VLEN; idx++) {
-        set_mask(id_dest->reg, idx, 1, vtype->vsew, vtype->vlmul);
+    } else if (vtype->vta) {
+      int vlmax = get_vlen_max(vtype->vsew, vtype->vlmul, widening);
+      if ((int)vl->val < vlmax) {
+        unsigned width = 1u << (vtype->vsew + widening);
+        uint8_t *dst = (uint8_t *)&cpu.vr + id_dest->reg * (VLEN / 8);
+        memset(dst + vl->val * width, 0xff, ((uint64_t)vlmax - vl->val) * width);
       }
     }
   }
