@@ -30,9 +30,10 @@ static void print_amu_ctrl_event(amu_ctrl_event_t *event) {
                       event->mtilem, event->mtilen, event->mtilek, event->types1, event->types2, event->typed);
       break;
     case 1:
-      fprintf(stderr, "  ms: %d, ls: %d, transpose: %d, isacc: %d\n"
+      fprintf(stderr, "  ms: %d, ls: %d, transpose: %d, isacc: %d, isA: %d\n"
                       "  base: %016lx, stride: %016lx, row: %d, column: %d, msew: %d\n",
                       event->md, event->sat, event->isfp, event->types1,
+                      event->types2,
                       event->base, event->stride, event->mtilem, event->mtilen, event->typed);
       break;
     case 2:
@@ -55,10 +56,10 @@ static bool cmp_amu_ctrl(amu_ctrl_event_t *l, amu_ctrl_event_t *r) {
                  && l->types1 == r->types1 && l->types2 == r->types2 && l->typed == r->typed;
   bool cmp_mls = l->op == 1 && r->op == 1 && l->md == r->md && l->sat == r->sat
                  && l->isfp == r->isfp
-                 && l->base == r->base && l->stride == r->stride 
+                 && l->base == r->base && l->stride == r->stride
                  && l->mtilem == r->mtilem && l->mtilen == r->mtilen
-                 && l->typed == r->typed && (l->typed != MSEW_SCALE ||
-                    (l->types1 == r->types1 && l->types2 == r->types2));
+                 && l->typed == r->typed
+                 && l->types1 == r->types1 && l->types2 == r->types2;
   bool cmp_mrelease = l->op == 2 && r->op == 2 && l->mtilem == r->mtilem;
   bool cmp_mzero = l->op == 3 && r->op == 3 && l->md == r->md && l->base == r->base;
   bool cmp_pc = l->pc == r->pc;
