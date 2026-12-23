@@ -916,14 +916,24 @@ int get_hyperinst_mmu_state() {
 #endif
 
 #ifdef CONFIG_PERF_OPT_SHARE
-static __attribute__((noinline)) void isa_hosttlb_sync(
-    uint64_t *cached_satp, uint16_t *cached_context, uint16_t context) {
+bool hosttlb_fast_data_ok = false;
+bool hosttlb_fast_ifetch_ok = false;
+#endif
+#ifdef CONFIG_RISCV_JIT
+uint64_t mmu_ctx_version = 1;
+#endif
+
+#ifdef CONFIG_PERF_OPT_SHARE
+static uint64_t hosttlb_cached_satp = UINT64_MAX;
+static uint16_t hosttlb_cached_context = UINT16_MAX;
+
+static __attribute__((noinline)) void isa_hosttlb_sync(uint16_t context) {
   static uint16_t cached_common = UINT16_MAX;
   static uint16_t cached_s_ctx = UINT16_MAX;
   uint16_t common = context & ~(0x3u | (1u << 3)); // exclude cpu.mode and mstatus->sum
-  if (unlikely(*cached_satp != satp->val || cached_common != common)) {
+  if (unlikely(hosttlb_cached_satp != satp->val || cached_common != common)) {
     hosttlb_flush(0);
-    *cached_satp = satp->val;
+    hosttlb_cached_satp = satp->val;
     cached_common = common;
     cached_s_ctx = UINT16_MAX;
   }
@@ -937,7 +947,19 @@ static __attribute__((noinline)) void isa_hosttlb_sync(
       cached_s_ctx = s_ctx;
     }
   }
-  *cached_context = context;
+  hosttlb_cached_context = context;
+}
+
+static inline void isa_hosttlb_sync_current(void) {
+  uint16_t context = cpu.mode | (mstatus->mxr << 2) |
+      (mstatus->sum << 3) | (menvcfg->pbmte << 4) |
+      (menvcfg->adue << 5);
+#ifdef CONFIG_RV_CFI
+  context |= menvcfg->sse << 6;
+#endif
+  if (unlikely(hosttlb_cached_satp != satp->val || hosttlb_cached_context != context)) {
+    isa_hosttlb_sync(context);
+  }
 }
 
 bool isa_hosttlb_check(int type) {
@@ -949,18 +971,7 @@ bool isa_hosttlb_check(int type) {
       MUXDEF(CONFIG_RVH, has_two_stage_translation(), false)) {
     return false;
   }
-
-  static uint64_t cached_satp = UINT64_MAX;
-  static uint16_t cached_context = UINT16_MAX;
-  uint16_t context = cpu.mode | (mstatus->mxr << 2) |
-      (mstatus->sum << 3) | (menvcfg->pbmte << 4) |
-      (menvcfg->adue << 5);
-#ifdef CONFIG_RV_CFI
-  context |= menvcfg->sse << 6;
-#endif
-  if (unlikely(cached_satp != satp->val || cached_context != context)) {
-    isa_hosttlb_sync(&cached_satp, &cached_context, context);
-  }
+  isa_hosttlb_sync_current();
   return true;
 }
 #endif
@@ -1232,6 +1243,18 @@ int update_mmu_state() {
   update_effective_address_state();
 #ifdef CONFIG_RVH
   hyperinst_mmu_state = update_hyperinst_mmu_state_internal();
+#endif
+#ifdef CONFIG_PERF_OPT_SHARE
+  bool base_ok = !ISDEF(CONFIG_RV_MBMC) && ref_is_fast() &&
+                 !(MUXDEF(CONFIG_RVH, (cpu.v || (get_mprv() && mstatus->mpv)), false));
+  hosttlb_fast_ifetch_ok = base_ok;
+  hosttlb_fast_data_ok = base_ok && !get_mprv();
+  if (base_ok) {
+    isa_hosttlb_sync_current();
+  }
+#endif
+#ifdef CONFIG_RISCV_JIT
+  ++mmu_ctx_version;
 #endif
   return (data_mmu_state ^ data_mmu_state_old) ? true : false;
 }

@@ -17,6 +17,7 @@
 #include "debug.h"
 #include "macro.h"
 #include "memory/paddr.h"
+#include "memory/store_log_hash.h"
 #include "rtl/rtl.h"
 #include <common.h>
 #include <stdint.h>
@@ -29,6 +30,8 @@
 #include <ame/svstore_queue_wrapper.h>
 #endif // CONFIG_AME_MEM_ACCESS_CHECK
 #include <cpu/cpu.h>
+#include <cpu/jit.h>
+#include <cpu/ref.h>
 #include <cpu/difftest.h>
 #include "vldst_impl.h"
 #include "vcompute_impl.h"
@@ -255,6 +258,12 @@ void set_vec_load_difftest_info(int fn, int len) {
 }
 #endif // CONFIG_MULTICORE_DIFF
 
+#if (defined(CONFIG_PERF_OPT_SHARE) || defined(CONFIG_PERF_OPT)) && defined(CONFIG_RISCV_JIT)
+#define RVV_JIT_RAM_FASTPATH 1
+static bool try_vload_ram(Decode *s, unsigned vd, vaddr_t base, uint64_t first, uint64_t size, bool whole);
+static bool try_vstore_ram(unsigned vd, vaddr_t base, unsigned first, unsigned size, unsigned width);
+#endif
+
 void vld(Decode *s, int mode, int mmu_mode) {
   vload_check(mode, s);
   // All vloads that complete successfully are set to dirtyVS.
@@ -302,6 +311,13 @@ void vld(Decode *s, int mode, int mmu_mode) {
   IFDEF(CONFIG_MULTICORE_DIFF, init_vec_load_difftest_info(emul, vd));
 
   bool fast_vle = false;
+#ifdef RVV_JIT_RAM_FASTPATH
+  if (!ISDEF(CONFIG_MULTICORE_DIFF) && !ISDEF(CONFIG_AME_MEM_ACCESS_CHECK) &&
+      mmu_mode == MMU_TRANSLATE && mode == MODE_UNIT && nf == 1 && s->vm &&
+      s->v_width == (1u << eew) && vl_val <= ((emul * (VLEN / 8)) >> eew) &&
+      vstart->val < vl_val &&
+      try_vload_ram(s, vd, base_addr, vstart->val, vl_val, false)) fast_vle = true;
+#endif
 
 #if !defined(CONFIG_SHARE) && !defined(CONFIG_TDATA1_MCONTROL6)
   uint64_t start_addr = base_addr + (vstart->val * nf) * s->v_width;
@@ -313,7 +329,7 @@ void vld(Decode *s, int mode, int mmu_mode) {
   Logm("vld start_addr: %#lx, v_width: %u, vl_val: %lu, vle size=%lu, vstart->val: %lu, nf=%lu",
       base_addr, s->v_width, vl_val, vle_size, vstart->val, nf);
 
-  if (is_unit_stride && nf == 1 && vl_val > vstart->val && vtype->vlmul < 4 && !cross_page) {
+  if (!fast_vle && is_unit_stride && nf == 1 && vl_val > vstart->val && vtype->vlmul < 4 && !cross_page) {
     s->last_access_host_addr = NULL;
     extern void dummy_vaddr_data_read(struct Decode *s, vaddr_t addr, int len, int mmu_mode);
     dummy_vaddr_data_read(s, start_addr, s->v_width, mmu_mode);
@@ -593,6 +609,17 @@ void vst(Decode *s, int mode, int mmu_mode) {
   vd = id_dest->reg;
 
   bool fast_vse = false;
+#ifdef RVV_JIT_RAM_FASTPATH
+  if (!ISDEF(DEBUG_FAST_VSE) &&
+      (!ISDEF(CONFIG_DIFFTEST_STORE_COMMIT) || ref_is_fast()) &&
+      !ISDEF(CONFIG_AME_MEM_ACCESS_CHECK) && mmu_mode == MMU_TRANSLATE &&
+      mode == MODE_UNIT && nf == 1 && s->vm &&
+      s->v_width == (1u << eew) && vl_val <= ((emul * (VLEN / 8)) >> eew) &&
+      vstart->val < vl_val &&
+      try_vstore_ram(vd, base_addr, vstart->val, vl_val, s->v_width)) {
+    fast_vse = true;
+  }
+#endif
 
 #if !defined(CONFIG_SHARE) && !defined(CONFIG_TDATA1_MCONTROL6)
   uint64_t start_addr = base_addr + (vstart->val * nf) * s->v_width;
@@ -601,7 +628,7 @@ void vst(Decode *s, int mode, int mmu_mode) {
   __attribute__((unused)) bool cross_page = last_addr / PAGE_SIZE != start_addr / PAGE_SIZE;
   uint8_t masks[VLMAX_8] = {0};
 
-  if (is_unit_stride && nf == 1 && vl_val > vstart->val && vtype->vlmul < 4 && !cross_page) {
+  if (!fast_vse && is_unit_stride && nf == 1 && vl_val > vstart->val && vtype->vlmul < 4 && !cross_page) {
     assert(vl_val <= VLEN);
     uint8_t invert_masks[VLMAX_8] = {0};
 
@@ -670,9 +697,9 @@ void vst(Decode *s, int mode, int mmu_mode) {
       fast_vse = true; // skip all operations
     }
   }
+#endif // !CONFIG_SHARE && !CONFIG_TDATA1_MCONTROL6
 
   g_nr_vst_unit_optimized += fast_vse;
-#endif // !CONFIG_SHARE && !CONFIG_TDATA1_MCONTROL6
 
   // We enter this block if we are not able to optimize the store or we are debugging fast VSE
   if (!fast_vse || ISDEF(DEBUG_FAST_VSE)) {  // this block is the original slow path
@@ -801,6 +828,158 @@ static void isa_whole_reg_check(uint64_t vd, uint64_t nfields) {
   }
 }
 
+#ifdef RVV_JIT_RAM_FASTPATH
+extern bool vaddr_read_uses_builtin(void);
+extern bool vaddr_write_uses_builtin(void);
+
+static bool try_vload_ram(Decode *s, unsigned vd, vaddr_t base, uint64_t first, uint64_t size, bool whole) {
+  const unsigned width = s->v_width;
+  if (width != 1 && width != 2 && width != 4 && width != 8) return false;
+  const vaddr_t start = base + first * width;
+  const uint64_t bytes = (size - first) * width;
+  if (bytes == 0 || bytes > PAGE_SIZE) return false;
+  const vaddr_t last_elem = base + (size - 1) * width;
+  const vaddr_t last_byte = start + bytes - 1;
+  if (last_byte < start || !vaddr_read_uses_builtin()) return false;
+  if ((ISDEF(CONFIG_VECTOR_AC_SOFT) || ISDEF(CONFIG_AC_SOFT)) && (start & (width - 1))) return false;
+
+  unsigned char *dest = (unsigned char *)&cpu.vr + vd * (VLEN / 8) + first * width;
+  if (likely(((start ^ last_byte) & ~(vaddr_t)PAGE_MASK) == 0)) {
+    const uint8_t *src = jit_rvv_load_pointer(start, (unsigned)bytes);
+    if (unlikely(src == NULL)) return false;
+    memcpy(dest, src, bytes);
+  } else if ((last_byte >> PAGE_SHIFT) == (start >> PAGE_SHIFT) + 1) {
+    unsigned len1 = (unsigned)(PAGE_SIZE - (start & PAGE_MASK));
+    unsigned len2 = (unsigned)(bytes - len1);
+    const uint8_t *src1 = jit_rvv_load_pointer(start, len1);
+    if (src1 == NULL) return false;
+    const uint8_t *src2 = jit_rvv_load_pointer(start + len1, len2);
+    if (src2 == NULL) return false;
+    memcpy(dest, src1, len1);
+    memcpy(dest + len1, src2, len2);
+  } else {
+    return false;
+  }
+#ifdef CONFIG_QUERY_REF
+  cpu.query_mem_event.pc = cpu.debug.current_pc;
+  cpu.query_mem_event.mem_access = true;
+  cpu.query_mem_event.mem_access_is_load = true;
+  cpu.query_mem_event.mem_access_vaddr = last_elem;
+#else
+  (void)last_elem;
+#endif
+  if (whole) {
+    tmp_reg[1] = 0;
+    memcpy(&tmp_reg[1], dest + bytes - width, width);
+  }
+  return true;
+}
+
+static inline __attribute__((always_inline))
+void write_vec_lanes(uint8_t *dest, const uint8_t *src, unsigned count, unsigned width, paddr_t pa) {
+  for (unsigned i = 0; i < count; i++) {
+    const unsigned offset = i * width;
+    uint64_t data = 0;
+    memcpy(&data, src + offset, width);
+#if defined(CONFIG_STORE_LOG) || defined(CONFIG_STORE_LOG_HASH)
+    pmem_record_store_effect(pa + offset, width, data);
+#else
+    (void)pa;
+#endif
+    memcpy(dest + offset, &data, width);
+    vstart->val++;
+  }
+}
+
+static bool try_vstore_ram(unsigned vd, vaddr_t base, unsigned first, unsigned size, unsigned width) {
+  if (width != 1 && width != 2 && width != 4 && width != 8) return false;
+  const vaddr_t start = base + first * width;
+  const unsigned bytes = (size - first) * width;
+  if (bytes == 0 || bytes > PAGE_SIZE) return false;
+  const vaddr_t last_elem = base + (size - 1) * width;
+  const vaddr_t last_byte = start + bytes - 1;
+  if (last_byte < start || !vaddr_write_uses_builtin()) return false;
+  if ((ISDEF(CONFIG_VECTOR_AC_SOFT) || ISDEF(CONFIG_AC_SOFT)) && (start & (width - 1))) return false;
+  const uint8_t *src = (const unsigned char *)&cpu.vr + vd * (VLEN / 8) + first * width;
+
+#ifndef CONFIG_SHARE
+  if (likely(((start ^ last_byte) & ~(vaddr_t)PAGE_MASK) == 0)) {
+    uint8_t *dest = jit_rvv_store_pointer(start, bytes);
+    if (unlikely(!dest)) return false;
+    memcpy(dest, src, bytes);
+  } else if ((last_byte >> PAGE_SHIFT) == (start >> PAGE_SHIFT) + 1) {
+    unsigned len1 = (unsigned)(PAGE_SIZE - (start & PAGE_MASK));
+    unsigned len2 = bytes - len1;
+    uint8_t *dest1 = jit_rvv_store_pointer(start, len1);
+    if (!dest1) return false;
+    uint8_t *dest2 = jit_rvv_store_pointer(start + len1, len2);
+    if (!dest2) return false;
+    memcpy(dest1, src, len1);
+    memcpy(dest2, src + len1, len2);
+  } else {
+    return false;
+  }
+  (void)last_elem;
+#else
+  if ((start & (width - 1)) || ((start ^ last_byte) & ~(vaddr_t)PAGE_MASK)) {
+    if (width == 1 && (last_byte >> PAGE_SHIFT) == (start >> PAGE_SHIFT) + 1) {
+      unsigned len1 = (unsigned)(PAGE_SIZE - (start & PAGE_MASK));
+      unsigned len2 = bytes - len1;
+      uint8_t *dest1 = jit_rvv_store_pointer(start, len1);
+      if (!dest1) return false;
+      uint8_t *dest2 = jit_rvv_store_pointer(start + len1, len2);
+      if (!dest2) return false;
+      const paddr_t pa1 = host_to_guest(dest1);
+      const paddr_t pa2 = host_to_guest(dest2);
+      const bool rollback = MUXDEF(CONFIG_STORE_LOG, dynamic_config.enable_store_log, false);
+      if (!ISDEF(CONFIG_LIGHTQS) && !rollback) {
+        IFDEF(CONFIG_STORE_LOG_HASH, store_log_hash_update_unit(pa1, src, len1, 1));
+        IFDEF(CONFIG_STORE_LOG_HASH, store_log_hash_update_unit(pa2, src + len1, len2, 1));
+        memcpy(dest1, src, len1);
+        memcpy(dest2, src + len1, len2);
+      } else {
+        write_vec_lanes(dest1, src, len1, 1, pa1);
+        write_vec_lanes(dest2, src + len1, len2, 1, pa2);
+      }
+      goto done_share_store;
+    }
+    return false;
+  }
+  uint8_t *dest = jit_rvv_store_pointer(start, bytes);
+  if (!dest) return false;
+#if defined(CONFIG_STORE_LOG) || defined(CONFIG_STORE_LOG_HASH)
+  const paddr_t pa = host_to_guest(dest);
+  const bool rollback = MUXDEF(CONFIG_STORE_LOG, dynamic_config.enable_store_log, false);
+#else
+  const paddr_t pa = 0;
+  const bool rollback = false;
+#endif
+  if (!ISDEF(CONFIG_LIGHTQS) && !rollback && !(pa & (width - 1))) {
+    IFDEF(CONFIG_STORE_LOG_HASH, store_log_hash_update_unit(pa, src, size - first, width));
+    memcpy(dest, src, bytes);
+  } else {
+    switch (width) {
+      case 1: write_vec_lanes(dest, src, size - first, 1, pa); break;
+      case 2: write_vec_lanes(dest, src, size - first, 2, pa); break;
+      case 4: write_vec_lanes(dest, src, size - first, 4, pa); break;
+      case 8: write_vec_lanes(dest, src, size - first, 8, pa); break;
+      default: return false;
+    }
+  }
+done_share_store:
+#ifdef CONFIG_QUERY_REF
+  cpu.query_mem_event.pc = cpu.debug.current_pc;
+  cpu.query_mem_event.mem_access = true;
+  cpu.query_mem_event.mem_access_is_load = false;
+  cpu.query_mem_event.mem_access_vaddr = last_elem;
+#endif
+#endif
+  tmp_reg[1] = 0;
+  memcpy(&tmp_reg[1], src + bytes - width, width);
+  return true;
+}
+#endif
+
 void vlr(Decode *s, int mmu_mode) {
   uint64_t idx, vreg_idx, offset, pos;
   uint64_t len, base_addr, vd, addr, elt_per_reg, size;
@@ -828,6 +1007,17 @@ void vlr(Decode *s, int mmu_mode) {
 
   IFDEF(CONFIG_MULTICORE_DIFF, init_vec_load_difftest_info(len, vd));
   isa_whole_reg_check(vd, len);
+
+#ifdef RVV_JIT_RAM_FASTPATH
+  if (!ISDEF(CONFIG_MULTICORE_DIFF) && !ISDEF(CONFIG_AME_MEM_ACCESS_CHECK) &&
+      mmu_mode == MMU_TRANSLATE && vstart->val < size &&
+      try_vload_ram(s, vd, base_addr, vstart->val, size, true)) {
+    vstart->val = 0;
+    cpu.isVldst = false;
+    vp_set_dirty();
+    return;
+  }
+#endif
 
   if (vstart->val < size) {
     vreg_idx = vstart->val / elt_per_reg;
@@ -902,6 +1092,12 @@ void vsr(Decode *s, int mmu_mode) {
   if (vstart->val != 0) vp_set_dirty();
 
   cpu.isVecUnitStore = true;
+#ifdef RVV_JIT_RAM_FASTPATH
+  if ((!ISDEF(CONFIG_DIFFTEST_STORE_COMMIT) || ref_is_fast()) &&
+      !ISDEF(CONFIG_AME_MEM_ACCESS_CHECK) &&
+      mmu_mode == MMU_TRANSLATE && vstart->val < size &&
+      try_vstore_ram(vd, base_addr, vstart->val, size, 1)) goto finish;
+#endif
   if (vstart->val < size) {
     vreg_idx = vstart->val / elt_per_reg;
     offset = vstart->val % elt_per_reg;
@@ -943,6 +1139,9 @@ void vsr(Decode *s, int mmu_mode) {
     }
   }
 
+#ifdef RVV_JIT_RAM_FASTPATH
+finish:
+#endif
   vstart->val = 0;
   cpu.isVldst = false;
   cpu.isVecUnitStore = false;
@@ -997,6 +1196,26 @@ void vldff(Decode *s, int mode, int mmu_mode) {
   IFDEF(CONFIG_MULTICORE_DIFF, init_vec_load_difftest_info(emul, vd));
 
   bool fast_vle = false;
+#ifdef RVV_JIT_RAM_FASTPATH
+  if (!ISDEF(CONFIG_MULTICORE_DIFF) && !ISDEF(CONFIG_AME_MEM_ACCESS_CHECK) &&
+      mmu_mode == MMU_TRANSLATE && mode == MODE_UNIT && nf == 1 && s->vm &&
+      s->v_width == (1u << eew) && vl_val <= ((emul * (VLEN / 8)) >> eew) &&
+      vstart->val < vl_val &&
+      try_vload_ram(s, vd, base_addr, vstart->val, vl_val, false)) {
+    if (RVV_AGNOSTIC && vtype->vta && vl_val > ori_vstart) {
+      int vlmax = get_vlen_max(eew, vemul, 0);
+      if (vl_val < (uint64_t)vlmax) {
+        uint8_t *dst = (uint8_t *)&cpu.vr + vd * (VLEN / 8);
+        memset(dst + vl_val * s->v_width, 0xff, ((uint64_t)vlmax - vl_val) * s->v_width);
+      }
+    }
+    vstart->val = 0;
+    fofvl = 0;
+    cpu.isVldst = false;
+    vp_set_dirty();
+    return;
+  }
+#endif
 
   int cause;
   PUSH_CONTEXT(&cause);

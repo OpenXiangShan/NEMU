@@ -110,7 +110,15 @@ void hosttlb_init() {
 
 static inline bool hosttlb_cacheable(int type) {
 #ifdef CONFIG_PERF_OPT_SHARE
-  return isa_hosttlb_check(type);
+  extern bool hosttlb_fast_data_ok;
+  extern bool hosttlb_fast_ifetch_ok;
+#ifdef CONFIG_RVH
+  extern bool hld_st;
+  if (unlikely(hld_st)) return false;
+#endif
+  return (type == MEM_TYPE_IFETCH ? hosttlb_fast_ifetch_ok : hosttlb_fast_data_ok) &&
+         !cpu.amo && !cpu.guided_exec &&
+         !MUXDEF(CONFIG_RV_CFI, cpu.shadow_stack_access || cpu.cbo_access, false);
 #else
   return true;
 #endif
@@ -241,7 +249,7 @@ word_t hosttlb_read(struct Decode *s, vaddr_t vaddr, int len, int type, int trap
   if (type == MEM_TYPE_READ_EXEC || !hosttlb_cacheable(trap_type)) {
     return hosttlb_read_slowpath(s, vaddr, len, type, trap_type);
   }
-#ifdef CONFIG_RVH
+#if defined(CONFIG_RVH) && !defined(CONFIG_PERF_OPT_SHARE)
   extern bool has_two_stage_translation();
   if(has_two_stage_translation()){
     paddr_t paddr = va2pa(s, vaddr, len, trap_type);
@@ -349,7 +357,7 @@ void hosttlb_write(struct Decode *s, vaddr_t vaddr, int len, word_t data) {
     hosttlb_write_slowpath(s, vaddr, len, data);
     return;
   }
-#ifdef CONFIG_RVH
+#if defined(CONFIG_RVH) && !defined(CONFIG_PERF_OPT_SHARE)
   if(has_two_stage_translation()){
     paddr_t paddr = va2pa(s, vaddr, len, MEM_TYPE_WRITE);
     return paddr_write(paddr, len, data, cpu.mode, vaddr);
