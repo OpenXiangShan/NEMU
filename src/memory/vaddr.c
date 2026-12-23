@@ -339,6 +339,16 @@ word_t vaddr_read(struct Decode *s, vaddr_t addr, int len, int mmu_mode) {
   return vaddr_read_internal(s, addr, len, MEM_TYPE_READ, mmu_mode);
 }
 
+#ifdef CONFIG_RISCV_JIT
+#ifdef CONFIG_PERF_OPT_SHARE
+extern __typeof__(vaddr_read) builtin_vaddr_read
+    __attribute__((alias("vaddr_read"), visibility("hidden")));
+bool vaddr_read_uses_builtin(void) { return vaddr_read == builtin_vaddr_read; }
+#else
+bool vaddr_read_uses_builtin(void) { return true; }
+#endif
+#endif
+
 void vaddr_read_matrix(struct Decode *s, vaddr_t base, vaddr_t stride,
                        int row, int column, int msew, bool transpose, int mmu_mode,
                        char m_name, int mreg_id) {
@@ -390,6 +400,16 @@ void vaddr_write(struct Decode *s, vaddr_t addr, int len, word_t data, int mmu_m
   }
   MUXDEF(ENABLE_HOSTTLB, hosttlb_write, vaddr_mmu_write) (s, addr, len, data);
 }
+
+#ifdef CONFIG_RISCV_JIT
+#ifdef CONFIG_PERF_OPT_SHARE
+extern __typeof__(vaddr_write) builtin_vaddr_write
+    __attribute__((alias("vaddr_write"), visibility("hidden")));
+bool vaddr_write_uses_builtin(void) { return vaddr_write == builtin_vaddr_write; }
+#else
+bool vaddr_write_uses_builtin(void) { return true; }
+#endif
+#endif
 
 #ifdef CONFIG_RV_AME
 void vaddr_write_matrix(struct Decode *s, vaddr_t base, vaddr_t stride,

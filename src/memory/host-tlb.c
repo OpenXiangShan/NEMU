@@ -424,3 +424,15 @@ void hosttlb_write_matrix(struct Decode *s, vaddr_t vbase, vaddr_t stride,
                      cpu.mode, vbase, m_name, mreg_id);
 }
 #endif // CONFIG_RV_AME
+
+#ifdef CONFIG_RISCV_JIT
+bool hosttlb_peek_offset(vaddr_t vaddr, int kind, uint8_t **offset_out) {
+  const HostTLBEntry *table = (kind == 1) ? hostwtlb : (kind == 2) ? hostxtlb : hostrtlb;
+  const HostTLBEntry *e = &table[hosttlb_idx(vaddr)];
+  if (unlikely(e->generation != hosttlb_generation || e->gvpn != hosttlb_vpn(vaddr))) {
+    return false;
+  }
+  *offset_out = e->offset;
+  return true;
+}
+#endif

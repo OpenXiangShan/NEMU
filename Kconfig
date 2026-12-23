@@ -590,6 +590,16 @@ config PERF_OPT_SHARE
     Use the optimized interpreter with precise instruction boundaries and
     shared-reference state synchronization. Both FAST and SLOW are supported.
 
+config RISCV_JIT
+  depends on ISA_riscv64 && MODE_SYSTEM && (PERF_OPT || PERF_OPT_SHARE) && !DIFFTEST
+  bool "Enable x86-64 RISC-V JIT execution engine"
+  default n
+  help
+    Enable the self-contained x86-64 basic-block JIT engine under
+    src/engine/jit/. Controlled at runtime via NEMU_JIT=1 or
+    difftest_set_jit_enabled(). When disabled, existing interpreter behavior
+    is unchanged.
+
 if PERF_OPT || PERF_OPT_SHARE
 config TCACHE_SIZE
   int "Number of entries in trace cache"
