@@ -21,6 +21,9 @@
 #include <cpu/decode.h>
 #include <cpu/instr_stat.h>
 #include <ame/event.h>
+#ifdef CONFIG_AME_MEM_ACCESS_CHECK
+#include <ame/mstore.h>
+#endif
 #include <memory/host-tlb.h>
 #include <isa-all-instr.h>
 #include <locale.h>
