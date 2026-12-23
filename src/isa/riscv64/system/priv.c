@@ -168,6 +168,10 @@ void init_custom_csr() {
   spfctl->l2_pf_pbop_enable = 1;
   spfctl->l2_pf_vbop_enable = 1;
   spfctl->l2_pf_tp_enable = 1;
+  spfctl->l2_pf_delay_latency = 0;
+  spfctl->l1d_pf_berti_enable = 1;
+  spfctl->l1d_pf_stream_enable = 1;
+  spfctl->l2_pf_cdp_enable = 1;
 
   slvpredctl->lvpred_disable = 0;
   slvpredctl->no_spec_load = 0;
