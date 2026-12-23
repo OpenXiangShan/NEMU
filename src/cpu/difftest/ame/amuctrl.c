@@ -54,9 +54,6 @@ static bool cmp_amu_ctrl(amu_ctrl_event_t *l, amu_ctrl_event_t *r) {
                  && l->block_scaled == r->block_scaled && l->ms1 == r->ms1 && l->ms2 == r->ms2
                  && l->mtilem == r->mtilem && l->mtilen == r->mtilen && l->mtilek == r->mtilek
                  && l->types1 == r->types1 && l->types2 == r->types2 && l->typed == r->typed;
-  // XSAI drives types1=isacc and types2=isA for every MLS event. For a C
-  // access types1 selects C while types2 is a defined false (not a
-  // don't-care), so compare both type flags for all MLS widths.
   bool cmp_mls = l->op == 1 && r->op == 1 && l->md == r->md && l->sat == r->sat
                  && l->isfp == r->isfp
                  && l->base == r->base && l->stride == r->stride
