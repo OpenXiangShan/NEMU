@@ -17,6 +17,7 @@
 #include <isa.h>
 #include <cpu/difftest/ame/amuctrl.h>
 #include <cpu/difftest/ame/msync.h>
+#include <memory/cmo_write_watch.h>
 #include <memory/paddr.h>
 #include <memory/host-tlb.h>
 #include <memory/host.h>
@@ -111,6 +112,22 @@ void difftest_memcpy_init(paddr_t nemu_addr, void *dut_buf, size_t n, bool direc
 }
 
 void difftest_memcpy(paddr_t nemu_addr, void *dut_buf, size_t n, bool direction) {
+#if defined(CONFIG_STORE_LOG) && !defined(CONFIG_LIGHTQS)
+  // Record original 8-byte words before overwriting so Replay can roll back
+  // REF memory syncs (e.g. CBO.INVAL/uncache refill sync).
+  if (direction == DIFFTEST_TO_REF && dynamic_config.enable_store_log && n > 0) {
+    paddr_t first = nemu_addr & ~0x7ull;
+    paddr_t last = (nemu_addr + n - 1) & ~0x7ull;
+    for (paddr_t a = first; a <= last; a += 8) {
+      if (in_pmem(a)) {
+        pmem_record_store(a);
+      }
+      if (a == last) {
+        break;
+      }
+    }
+  }
+#endif
   nemu_memcpy_helper(nemu_addr, dut_buf, n, direction, memcpy);
 }
 
@@ -445,6 +462,9 @@ void difftest_runahead_init() {
 }
 
 void difftest_init() {
+#ifdef CMO_WRITE_WATCH
+  cmo_write_watch_reset();
+#endif
   IFDEF(CONFIG_STORE_LOG_HASH, store_log_hash_reset());
   IFDEF(CONFIG_STORE_LOG_HASH, store_log_hash_set_enabled(true));
 #ifdef CONFIG_SHARE_OUTPUT_LOG_TO_FILE

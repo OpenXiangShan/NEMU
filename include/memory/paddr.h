@@ -101,6 +101,9 @@ void set_pmem(bool pass_pmem_from_dut, uint8_t *_pmem);
 #if defined(CONFIG_STORE_LOG) || defined(CONFIG_STORE_LOG_HASH)
 void pmem_record_store_effect(paddr_t addr, int len, word_t data);
 #endif
+#if defined(CONFIG_STORE_LOG) && !defined(CONFIG_LIGHTQS)
+void pmem_record_store(paddr_t addr);
+#endif
 
 #ifdef CONFIG_STORE_LOG
 typedef struct {
