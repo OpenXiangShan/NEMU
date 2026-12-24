@@ -1777,13 +1777,27 @@ bool isa_bmc_check_permission(paddr_t addr, int len, int type, int out_mode) {
 }
 #endif
 
+// Privilege mode whose PMP and MPT permissions apply to an access.
+// An out_mode other than MODE_M is already the effective mode.
+static inline uint32_t get_protection_mode(int out_mode, bool ifetch) {
+  if (out_mode != MODE_M) {
+    return out_mode;
+  }
+#ifdef CONFIG_RVH
+  // HLV, HLVX and HSV always act as though V=1 with the privilege mode in hstatus.SPVP,
+  // also when they are executed in M-mode. MPRV does not affect them.
+  if (hld_st && !ifetch) {
+    return hstatus->spvp ? MODE_S : MODE_U;
+  }
+#endif
+  return get_mprv() && !ifetch ? mstatus->mpp : cpu.mode;
+}
+
 #ifdef CONFIG_RV_MPT_CHECK
 bool isa_mpt_check_permission(paddr_t addr, int len, int type, int out_mode) {
   uint8_t mpt_perm = 0;
   bool ifetch = (type == MEM_TYPE_IFETCH);
-  int effective_mode = (out_mode == MODE_M)
-    ? (get_mprv() && !ifetch ? mstatus->mpp : cpu.mode)
-    : out_mode;
+  int effective_mode = get_protection_mode(out_mode, ifetch);
 
   if (mmpt-> MODE == 0 || effective_mode == MODE_M) {
       Logtr("MPT disabled addr:%lx mptmode %d,outmode %d\n", addr, mmpt-> MODE,out_mode);
@@ -2042,10 +2056,7 @@ out:
 
 bool isa_pmp_check_permission(paddr_t addr, int len, int type, int out_mode) {
   bool ifetch = (type == MEM_TYPE_IFETCH);
-  uint32_t mode = (out_mode == MODE_M)
-    ? (get_mprv() && !ifetch ? mstatus->mpp : cpu.mode)
-    : out_mode;
-  return pmp_check_permission_with_mode(addr, len, type, mode);
+  return pmp_check_permission_with_mode(addr, len, type, get_protection_mode(out_mode, ifetch));
 }
 
 #ifdef CONFIG_RV_MPT_CHECK
