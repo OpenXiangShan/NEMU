@@ -21,6 +21,7 @@
 #include <cpu/difftest.h>
 #include <cpu/decode.h>
 #include <cpu/instr_stat.h>
+#include <cpu/trace-ext.h>
 #include <ame/event.h>
 #ifdef CONFIG_AME_MEM_ACCESS_CHECK
 #include <ame/mstore.h>
@@ -1006,7 +1007,18 @@ static void execute(int n) {
 
     IFDEF(CONFIG_RV_CFI, if (unlikely(cpu.elp == ELP_LP_EXPECTED)) check_decoded_landing_pad(&s));
 
+#ifdef CONFIG_ENABLE_TRACE_EXT
+    // Capture the original privilege before executing instructions such as xRET.
+    // Reset the branch predicate for each instruction.
+    const uint8_t trace_priv = trace_ext_enabled ? trace_ext_priv() : 0;
+    trace_ext_branch_taken = false;
+#endif // CONFIG_ENABLE_TRACE_EXT
     s.EHelper(&s);
+#ifdef CONFIG_ENABLE_TRACE_EXT
+    if (trace_ext_enabled) {
+      trace_ext_retire(s.pc, cpu.pc, s.isa.instr.val, s.snpc - s.pc, trace_priv);
+    }
+#endif // CONFIG_ENABLE_TRACE_EXT
     IFDEF(CONFIG_TDATA1_ICOUNT, trigger_icount_retire(cpu.TM));
 
     IFDEF(CONFIG_INSTR_CNT_BY_CATEGORY, instr_stat_count(s.instr_stat_category));
