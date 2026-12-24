@@ -3,3 +3,5 @@
 # layer: riscv64/xs/ref.config
 # layer: riscv64/xs/kmh/v3/ref.config
 # layer: fragments/difftest/fastref.config
+
+CONFIG_ZSTD_COMPRESS=y
