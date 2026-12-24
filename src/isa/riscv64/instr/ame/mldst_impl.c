@@ -33,7 +33,6 @@
 #include "ame/mstore_queue_wrapper.h"
 #endif // CONFIG_AME_MEM_ACCESS_CHECK
 #include "mcommon.h"
-#include "ame/raw-fp4.h"
 #include <ame/matrix-memory.h>
 #include "ame/mstore.h"
 
@@ -74,18 +73,20 @@ uint8_t get_size(mcfg_t cfg) {
 }
 
 void check_size(Decode *s, uint64_t rmax_mreg, uint64_t cmax_mreg,
-                char m_name, uint8_t dsize, bool raw_fp4) {
+                char m_name, int msew) {
   // Validate CSR values before narrowing them for the int-based memory API.
   bool valid = rmax_mreg <= ROWNUM && rmax_mreg <= INT_MAX &&
                cmax_mreg <= INT_MAX;
   switch (m_name) {
     case 'a': case 'b':
-      if (cmax_mreg > (raw_fp4 ? TRENUM8 * 2 : TRENUM8 / (1 << dsize))) {
+      if (msew == MSEW_PACKED4) {
+        if (cmax_mreg > TRENUM8 * 2) valid = false;
+      } else if (cmax_mreg > TRENUM8 / (1 << msew)) {
         valid = false;
       }
       break;
     case 'c':
-      if (raw_fp4 || cmax_mreg > ARENUM8 / (1 << dsize)) {
+      if (msew == MSEW_PACKED4 || cmax_mreg > ARENUM8 / (1 << msew)) {
         valid = false;
       }
       break;
@@ -100,82 +101,61 @@ void check_size(Decode *s, uint64_t rmax_mreg, uint64_t cmax_mreg,
   }
 }
 
-static bool packed_tr_access(mcfg_t cfg, unsigned reg) {
+// Fixed-width A/B accesses to a supported packed config use the MSEW=7 ABI.
+static int get_matrix_msew(mcfg_t cfg, unsigned reg) {
+  uint8_t dsize = get_size(cfg);
   if (reg >= 4 && scale_group_size(cfg)) longjmp_exception(EX_II);
-  return reg < 4 && is_supported_mcfg(cfg) && get_pack(cfg) == 2;
+  return (reg < 4 && is_supported_mcfg(cfg) && get_pack(cfg) == 2)
+           ? MSEW_PACKED4 : dsize;
 }
 
 void exec_mld(Decode *s, uint64_t base_addr, uint64_t row_byte_stride,
-              uint64_t td, int row, int column, uint8_t dsize,
-              bool is_trans, char m_name, bool raw_fp4) {
+              uint64_t td, int row, int column, int msew,
+              bool is_trans, char m_name) {
 
 #ifdef PRINT_AMUCTRLIO
   fprintf(stderr,
     "[AmuCtrlIO] op=1 \n"
     "            ms=%ld, ls=0, transpose=%d, baseVAddr=%#lx, stride=%#lx\n"
     "            row=%d, col=%d, width=%#x, m_name=%c\n",
-    td, is_trans, base_addr, row_byte_stride, row, column, dsize, m_name);
+    td, is_trans, base_addr, row_byte_stride, row, column, msew, m_name);
 #endif
 
-  if (raw_fp4) {
-    if (raw_fp4_matrix_access(s, base_addr, row_byte_stride, row, column,
-                              is_trans, false, m_name, td)) {
-      mp_set_dirty();
-#ifdef CONFIG_AME_TILEREG_UB_CHECK
-      // UB tracking uses the byte containing the final written element.
-      ame_matrix_region_mark_write(td, row, ((uint64_t)column + 1) / 2,
-                                  s->pc);
-#endif // CONFIG_AME_TILEREG_UB_CHECK
-    }
-    return;
-  }
-
-  mp_set_dirty();
-
+  // Ordinary loads mark dirty before access; packed loads used to mark dirty
+  // only after a successful transfer. Keep that ordering.
+  if (msew != MSEW_PACKED4) mp_set_dirty();
   rtl_lmm(s, &base_addr, &row_byte_stride,
-    row, column, dsize, is_trans,
+    row, column, msew, is_trans,
     MMU_TRANSLATE, m_name, td);
+  if (msew == MSEW_PACKED4) mp_set_dirty();
 #ifdef CONFIG_AME_TILEREG_UB_CHECK
-  // Track the register rectangle in instruction order, including deferred REF loads.
-  ame_matrix_region_mark_write(td, row, (uint64_t)column << dsize,
-                              s->pc);
+  // UB tracks register-row bytes; transpose only changes memory row order.
+  ame_matrix_region_mark_write(td, row,
+                               matrix_row_bytes((size_t)column, msew), s->pc);
 #endif // CONFIG_AME_TILEREG_UB_CHECK
 }
 
 void exec_mst(Decode *s, uint64_t base_addr, uint64_t row_byte_stride,
-              uint64_t ts3, int row, int column, uint8_t dsize,
-              bool is_trans, char m_name, bool raw_fp4) {
+              uint64_t ts3, int row, int column, int msew,
+              bool is_trans, char m_name) {
 #ifdef PRINT_AMUCTRLIO
   fprintf(stderr,
     "[AmuCtrlIO] op=1 \n"
     "            ms=%ld, ls=1, transpose=%d, baseVAddr=%#lx, stride=%#lx\n"
     "            row=%d, col=%d, width=%#x, m_name=%c\n",
-    ts3, is_trans, base_addr, row_byte_stride, row, column, dsize, m_name);
+    ts3, is_trans, base_addr, row_byte_stride, row, column, msew, m_name);
 #endif
 
-  if (raw_fp4) {
 #ifdef CONFIG_AME_TILEREG_UB_CHECK
-    ame_matrix_region_check_read(ts3, row, ((uint64_t)column + 1) / 2, s->pc);
-#endif // CONFIG_AME_TILEREG_UB_CHECK
-    if (raw_fp4_matrix_access(s, base_addr, row_byte_stride, row, column,
-                              is_trans, true, m_name, ts3)) {
-#ifdef CONFIG_AME_MEM_ACCESS_CHECK
-      mstore_queue_emplace(base_addr, row_byte_stride, row, column,
-                           MSEW_FP4, is_trans);
-#endif // CONFIG_AME_MEM_ACCESS_CHECK
-    }
-    return;
-  }
-
-#ifdef CONFIG_AME_TILEREG_UB_CHECK
-  ame_matrix_region_check_read(ts3, row, (uint64_t)column << dsize, s->pc);
+  ame_matrix_region_check_read(ts3, row,
+                               matrix_row_bytes((size_t)column, msew), s->pc);
 #endif // CONFIG_AME_TILEREG_UB_CHECK
   rtl_smm(s, &base_addr, &row_byte_stride,
-    row, column, dsize, is_trans,
+    row, column, msew, is_trans,
     MMU_TRANSLATE, m_name, ts3);
 
 #ifdef CONFIG_AME_MEM_ACCESS_CHECK
-  mstore_queue_emplace(base_addr, row_byte_stride, row, column, dsize, is_trans);
+  mstore_queue_emplace(base_addr, row_byte_stride, row, column, msew, is_trans);
 #endif // CONFIG_AME_MEM_ACCESS_CHECK
 }
 
@@ -198,8 +178,7 @@ void mld(Decode *s, bool is_trans, char m_name) {
     return;
   }
   uint64_t row_byte_stride = reg_l(s->src2.reg);
-  uint8_t dsize = get_size(cpu.mcfg[td]);
-  bool raw_fp4 = packed_tr_access(cpu.mcfg[td], td);
+  int msew = get_matrix_msew(cpu.mcfg[td], td);
   uint64_t rmax_mreg = 0, cmax_mreg = 0;
 
   switch (m_name) {
@@ -220,9 +199,9 @@ void mld(Decode *s, bool is_trans, char m_name) {
       break;
   }
 
-  check_size(s, rmax_mreg, cmax_mreg, m_name, dsize, raw_fp4);
+  check_size(s, rmax_mreg, cmax_mreg, m_name, msew);
   exec_mld(s, reg_l(s->src1.reg), row_byte_stride, td,
-    (int)rmax_mreg, (int)cmax_mreg, dsize, is_trans, m_name, raw_fp4);
+    (int)rmax_mreg, (int)cmax_mreg, msew, is_trans, m_name);
 }
 
 void mst(Decode *s, bool is_trans, char m_name) {
@@ -239,8 +218,7 @@ void mst(Decode *s, bool is_trans, char m_name) {
     return;
   }
   uint64_t row_byte_stride = reg_l(s->src2.reg);
-  uint8_t dsize = get_size(cpu.mcfg[ts3]);
-  bool raw_fp4 = packed_tr_access(cpu.mcfg[ts3], ts3);
+  int msew = get_matrix_msew(cpu.mcfg[ts3], ts3);
   uint64_t rmax_mreg = 0, cmax_mreg = 0;
 
   switch (m_name) {
@@ -261,9 +239,9 @@ void mst(Decode *s, bool is_trans, char m_name) {
       break;
   }
 
-  check_size(s, rmax_mreg, cmax_mreg, m_name, dsize, raw_fp4);
+  check_size(s, rmax_mreg, cmax_mreg, m_name, msew);
   exec_mst(s, reg_l(s->src1.reg), row_byte_stride, ts3,
-    (int)rmax_mreg, (int)cmax_mreg, dsize, is_trans, m_name, raw_fp4);
+    (int)rmax_mreg, (int)cmax_mreg, msew, is_trans, m_name);
 }
 
 static void mld_whole(Decode *s, char m_name) {
@@ -273,7 +251,7 @@ static void mld_whole(Decode *s, char m_name) {
 
   exec_mld(s, reg_l(s->src1.reg), row_byte_stride, td,
     ROWNUM, m_name == 'c' ? ARENUM32 : TRENUM8,
-    dsize, false, m_name, false);
+    dsize, false, m_name);
 }
 
 static void mst_whole(Decode *s, char m_name) {
@@ -283,7 +261,7 @@ static void mst_whole(Decode *s, char m_name) {
 
   exec_mst(s, reg_l(s->src1.reg), row_byte_stride, ts3,
     ROWNUM, m_name == 'c' ? ARENUM32 : TRENUM8,
-    dsize, false, m_name, false);
+    dsize, false, m_name);
 }
 
 void scale_ldst(Decode *s, bool is_b, bool transpose, bool store) {

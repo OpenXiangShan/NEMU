@@ -26,6 +26,9 @@
 #ifdef CONFIG_AME_MEM_ACCESS_CHECK
 #include <ame/svstore_queue_wrapper.h>
 #endif // CONFIG_AME_MEM_ACCESS_CHECK
+#ifdef CONFIG_RV_AME
+#include <ame/mstore.h>
+#endif
 
 #define HOSTTLB_SIZE_SHIFT 12
 #define HOSTTLB_SIZE (1 << HOSTTLB_SIZE_SHIFT)
@@ -175,7 +178,7 @@ static word_t hosttlb_read_slowpath(struct Decode *s, vaddr_t vaddr, int len, in
 __attribute__((noinline))
 static void hosttlb_read_matrix_slowpath(struct Decode *s, vaddr_t vbase, vaddr_t stride,
                                           int row, int column, int msew, bool transpose, char m_name, int mreg_id) {
-  paddr_t pbase = va2pa(s, vbase, 1 << msew, MEM_TYPE_MATRIX_READ);
+  paddr_t pbase = va2pa(s, vbase, (int)matrix_row_bytes(1, msew), MEM_TYPE_MATRIX_READ);
   hosttlb_paddr_read_matrix(pbase, stride, row, column, msew, transpose, vbase, m_name, mreg_id);
   if (hosttlb_cacheable(MEM_TYPE_MATRIX_READ) &&
       MUXDEF(CONFIG_PERF_OPT_SHARE, cpu.pbmt == 0, true) &&
@@ -187,7 +190,7 @@ static void hosttlb_read_matrix_slowpath(struct Decode *s, vaddr_t vbase, vaddr_
   }
   Logtr("Slowpath, vaddr " FMT_WORD " --> paddr: " FMT_PADDR, vbase, pbase);
 #ifdef CONFIG_TRACE_MATRIX_LOAD_STORE
-  fprintf(stderr, "?? slow-path hosttlb_read paddr " FMT_WORD ", len: %d, type: %d\n", pbase, 1 << msew, MEM_TYPE_MATRIX_READ);
+  fprintf(stderr, "?? slow-path hosttlb_read paddr " FMT_WORD ", len: %d, type: %d\n", pbase, (int)matrix_row_bytes(1, msew), MEM_TYPE_MATRIX_READ);
 #endif // CONFIG_TRACE_MATRIX_LOAD_STORE
 }
 #endif // CONFIG_RV_AME
@@ -212,7 +215,7 @@ static void hosttlb_write_slowpath(struct Decode *s, vaddr_t vaddr, int len, wor
 __attribute__((noinline))
 static void hosttlb_write_matrix_slowpath(struct Decode *s, vaddr_t vbase, vaddr_t stride,
                                           int row, int column, int msew, bool transpose, char m_name, int mreg_id) {
-  paddr_t pbase = va2pa(s, vbase, 1 << msew, MEM_TYPE_MATRIX_WRITE);
+  paddr_t pbase = va2pa(s, vbase, (int)matrix_row_bytes(1, msew), MEM_TYPE_MATRIX_WRITE);
   paddr_write_matrix(pbase, stride, row, column, msew, transpose, cpu.mode, vbase, m_name, mreg_id);
   if (hosttlb_cacheable(MEM_TYPE_MATRIX_WRITE) &&
       MUXDEF(CONFIG_PERF_OPT_SHARE, cpu.pbmt == 0, true) &&
@@ -224,7 +227,7 @@ static void hosttlb_write_matrix_slowpath(struct Decode *s, vaddr_t vbase, vaddr
   }
 #ifdef CONFIG_TRACE_MATRIX_LOAD_STORE
   fprintf(stderr, "?? slow-path hosttlb_write paddr " FMT_WORD ", len: %d, type: %d\n",
-    pbase, 1 << msew, MEM_TYPE_MATRIX_WRITE);
+    pbase, (int)matrix_row_bytes(1, msew), MEM_TYPE_MATRIX_WRITE);
 #endif // CONFIG_TRACE_MATRIX_LOAD_STORE
 }
 #endif // CONFIG_RV_AME
@@ -281,10 +284,10 @@ void hosttlb_read_matrix(struct Decode *s, vaddr_t vbase, vaddr_t stride,
 #ifdef CONFIG_RVH
   extern bool has_two_stage_translation();
   if (has_two_stage_translation()) {
-    paddr_t pbase = va2pa(s, vbase, 1 << msew, MEM_TYPE_MATRIX_READ);
+    paddr_t pbase = va2pa(s, vbase, (int)matrix_row_bytes(1, msew), MEM_TYPE_MATRIX_READ);
 #ifdef CONFIG_TRACE_MATRIX_LOAD_STORE
     fprintf(stderr, "?? 2-stage hosttlb_read paddr " FMT_PADDR ", len: %d, type: %d\n",
-      pbase, 1 << msew, MEM_TYPE_MATRIX_READ);
+      pbase, (int)matrix_row_bytes(1, msew), MEM_TYPE_MATRIX_READ);
 #endif // CONFIG_TRACE_MATRIX_LOAD_STORE
     hosttlb_paddr_read_matrix(pbase, stride, row, column, msew, transpose, vbase, m_name, mreg_id);
     return;
@@ -303,7 +306,7 @@ void hosttlb_read_matrix(struct Decode *s, vaddr_t vbase, vaddr_t stride,
 #endif
 #ifdef CONFIG_TRACE_MATRIX_LOAD_STORE
   fprintf(stderr, "?? fast-path hosttlb_read paddr " FMT_PADDR ", len: %d, type: %d\n",
-      host_to_guest(e->offset + vbase), 1 << msew, MEM_TYPE_MATRIX_READ);
+      host_to_guest(e->offset + vbase), (int)matrix_row_bytes(1, msew), MEM_TYPE_MATRIX_READ);
 #endif // CONFIG_TRACE_MATRIX_LOAD_STORE
   // Cache translation only; preserve physical checks and AMU side effects.
   hosttlb_paddr_read_matrix(host_to_guest(e->offset + vbase), stride, row, column, msew, transpose,
@@ -398,10 +401,10 @@ void hosttlb_write_matrix(struct Decode *s, vaddr_t vbase, vaddr_t stride,
   }
 #ifdef CONFIG_RVH
   if (has_two_stage_translation()) {
-    paddr_t pbase = va2pa(s, vbase, 1 << msew, MEM_TYPE_MATRIX_WRITE);
+    paddr_t pbase = va2pa(s, vbase, (int)matrix_row_bytes(1, msew), MEM_TYPE_MATRIX_WRITE);
 #ifdef CONFIG_TRACE_MATRIX_LOAD_STORE
     fprintf(stderr, "?? 2-stage hosttlb_write paddr " FMT_PADDR ", len: %d, type: %d\n",
-      pbase, 1 << msew, MEM_TYPE_MATRIX_WRITE);
+      pbase, (int)matrix_row_bytes(1, msew), MEM_TYPE_MATRIX_WRITE);
 #endif // CONFIG_TRACE_MATRIX_LOAD_STORE
     paddr_write_matrix(pbase, stride, row, column, msew, transpose, cpu.mode, vbase, m_name, mreg_id);
     return;
@@ -418,7 +421,7 @@ void hosttlb_write_matrix(struct Decode *s, vaddr_t vbase, vaddr_t stride,
 #endif
 #ifdef CONFIG_TRACE_MATRIX_LOAD_STORE
   fprintf(stderr, "?? fast-path hosttlb_write paddr " FMT_WORD ", len: %d, type: %d\n",
-    host_to_guest(e->offset + vbase), 1 << msew, MEM_TYPE_MATRIX_WRITE);
+    host_to_guest(e->offset + vbase), (int)matrix_row_bytes(1, msew), MEM_TYPE_MATRIX_WRITE);
 #endif // CONFIG_TRACE_MATRIX_LOAD_STORE
   paddr_write_matrix(host_to_guest(e->offset + vbase), stride, row, column, msew, transpose,
                      cpu.mode, vbase, m_name, mreg_id);

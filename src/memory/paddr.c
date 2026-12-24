@@ -477,6 +477,86 @@ word_t paddr_read(paddr_t addr, int len, int type, int trap_type, int mode, vadd
   return 0;
 }
 
+#if defined(CONFIG_RV_AME) && !defined(CONFIG_AME_MATRIX_PAGE_CHECK) && \
+    (defined(CONFIG_RV_PMP_CHECK) || defined(CONFIG_PMPTABLE_EXTENSION) || defined(CONFIG_RV_PMA_CHECK))
+#define MATRIX_EXTRA_PHYS_CHECK 1
+#include <memory/vaddr.h>
+
+/* PAGE_CHECK=off physical-permission supplement for matrix accesses.  The
+ * original base check has just passed.  PMP/PMA permission is uniform inside
+ * the granularities used below and a PMPTABLE leaf covers one PAGE_SIZE, so
+ * the base granule is already allowed; check every later granule touched by
+ * an actual row.  Stride holes are never checked.  Addresses are derived from
+ * the translated base by linear offsets, without translation or data access. */
+static bool matrix_extra_phys_check(paddr_t base, paddr_t stride,
+                                    int row, int column, int msew,
+                                    bool transpose, int mode, vaddr_t vbase,
+                                    int type) {
+  const int memory_rows = transpose ? column : row;
+  const int memory_columns = transpose ? row : column;
+  size_t granule = PAGE_SIZE;
+#ifdef CONFIG_RV_PMP_CHECK
+  if (((size_t)1 << CONFIG_PMP_GRANULARITY) < granule) {
+    granule = (size_t)1 << CONFIG_PMP_GRANULARITY;
+  }
+#endif
+#ifdef CONFIG_RV_PMA_CHECK
+  if (((size_t)1 << CONFIG_PMA_GRANULARITY) < granule) {
+    granule = (size_t)1 << CONFIG_PMA_GRANULARITY;
+  }
+#endif
+  if (memory_rows <= 0 || memory_columns <= 0) {
+    return true;
+  }
+  const size_t row_bytes = matrix_row_bytes((size_t)memory_columns, msew);
+  if (row_bytes == 0) {
+    return true;
+  }
+
+  for (int i = 0; i < memory_rows; i++) {
+    uint64_t offset, last_offset;
+    paddr_t pa, last_pa;
+    vaddr_t va, last_va;
+    size_t skip = 0;
+
+    if (__builtin_mul_overflow((uint64_t)i, (uint64_t)stride, &offset) ||
+        __builtin_add_overflow(offset, (uint64_t)(row_bytes - 1), &last_offset) ||
+        __builtin_add_overflow(base, offset, &pa) ||
+        __builtin_add_overflow(base, last_offset, &last_pa) ||
+        __builtin_add_overflow(vbase, offset, &va) ||
+        __builtin_add_overflow(vbase, last_offset, &last_va)) {
+      raise_read_access_fault(type, vbase);
+      return false;
+    }
+    if ((pa & ~((paddr_t)granule - 1)) == (base & ~((paddr_t)granule - 1))) {
+      skip = granule - (size_t)(pa & ((paddr_t)granule - 1));
+    }
+    if (skip >= row_bytes) {
+      continue;
+    }
+    pa += (paddr_t)skip;
+    va += (vaddr_t)skip;
+    size_t left = row_bytes - skip;
+    while (left > 0) {
+      size_t chunk = granule - ((size_t)pa & (granule - 1));
+      if (chunk > left) {
+        chunk = left;
+      }
+      if (!check_paddr(pa, (int)chunk, type, type, mode, va)) {
+        return false;
+      }
+      if (chunk == left) {
+        break;
+      }
+      pa += (paddr_t)chunk;
+      va += (vaddr_t)chunk;
+      left -= chunk;
+    }
+  }
+  return true;
+}
+#endif
+
 #ifdef CONFIG_RV_AME
 void paddr_read_matrix(paddr_t base, paddr_t stride,
                         int row, int column, int msew, bool transpose,
@@ -488,6 +568,12 @@ void paddr_read_matrix(paddr_t base, paddr_t stride,
     // TODO: do something here?
     return;
   }
+#ifdef MATRIX_EXTRA_PHYS_CHECK
+  if (!matrix_extra_phys_check(base, stride, row, column, msew, transpose,
+                               mode, vbase, MEM_TYPE_MATRIX_READ)) {
+    return;
+  }
+#endif
 #ifdef CONFIG_AME_MEM_ACCESS_CHECK
   if (likely(in_pmem(base))) {
     // Check in instruction order, before enqueueing a deferred REF AMU load.
@@ -814,6 +900,12 @@ void paddr_write_matrix(paddr_t base, paddr_t stride,
   if (!check_paddr(base, matrix_row_bytes(1, msew), MEM_TYPE_MATRIX_WRITE, MEM_TYPE_MATRIX_WRITE, mode, vbase)) {
     return;
   }
+#ifdef MATRIX_EXTRA_PHYS_CHECK
+  if (!matrix_extra_phys_check(base, stride, row, column, msew, transpose,
+                               mode, vbase, MEM_TYPE_MATRIX_WRITE)) {
+    return;
+  }
+#endif
 #ifndef CONFIG_SHARE
   // Assert the whole matrix is either in pmem or mmio
   // TODO: Consider the case where the matrix is split between pmem and mmio

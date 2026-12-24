@@ -29,6 +29,9 @@
 #include <memory/host-tlb.h>
 #include <cpu/decode.h>
 #include <cpu/cpu.h>
+#ifdef CONFIG_RV_AME
+#include <ame/mstore.h>
+#endif
 #ifdef CONFIG_AME_MATRIX_PAGE_CHECK
 #include <ame/matrix_page_check.h>
 #endif
@@ -184,7 +187,7 @@ static void vaddr_mmu_read_matrix(struct Decode *s, vaddr_t base, vaddr_t stride
                                  int row, int column, int msew, bool transpose,
                                  char m_name, int mreg_id) {
   vaddr_t vbase = base;
-  paddr_t pg_base = isa_mmu_translate(base, 1 << msew, MEM_TYPE_MATRIX_READ);
+  paddr_t pg_base = isa_mmu_translate(base, (int)matrix_row_bytes(1, msew), MEM_TYPE_MATRIX_READ);
   int ret = pg_base & PAGE_MASK;
   assert(ret == MEM_RET_OK);
   base = pg_base | (base & PAGE_MASK);
@@ -220,7 +223,7 @@ static void vaddr_mmu_write_matrix(struct Decode *s, vaddr_t base, vaddr_t strid
                                    int row, int column, int msew, bool transpose,
                                    char m_name, int mreg_id) {
   vaddr_t vbase = base;
-  paddr_t pg_base = isa_mmu_translate(base, 1 << msew, MEM_TYPE_MATRIX_WRITE);
+  paddr_t pg_base = isa_mmu_translate(base, (int)matrix_row_bytes(1, msew), MEM_TYPE_MATRIX_WRITE);
   int ret = pg_base & PAGE_MASK;
   assert(ret == MEM_RET_OK);
   base = pg_base | (base & PAGE_MASK);
@@ -289,13 +292,15 @@ static inline void vaddr_read_matrix_internal(struct Decode *s, vaddr_t base, va
                                                int row, int column, int msew, bool transpose,
                                                int mmu_mode, char m_name , int mreg_id) {
   assert(mmu_mode == MMU_TRANSLATE);
+  base = get_effective_address(base, MEM_TYPE_READ);
+  if (s != NULL) save_globals(s);
 #ifdef CONFIG_AME_MATRIX_PAGE_CHECK
   ame_matrix_page_check_preflight_read(s, base, stride, row, column, msew,
                                        transpose, m_name, mreg_id);
 #endif
   if (mmu_mode == MMU_TRANSLATE) {
     Logm("Checking mmu when MMU_DYN");
-    mmu_mode = isa_mmu_check(base, 1 << msew, MEM_TYPE_MATRIX_READ);
+    mmu_mode = isa_mmu_check(base, (int)matrix_row_bytes(1, msew), MEM_TYPE_MATRIX_READ);
   }
   if (mmu_mode == MMU_DIRECT) {
     Logm("Paddr reading directly");
@@ -416,12 +421,17 @@ void vaddr_write_matrix(struct Decode *s, vaddr_t base, vaddr_t stride,
                         int row, int column, int msew, bool transpose, int mmu_mode,
                         char m_name, int mreg_id) {
   assert(mmu_mode == MMU_TRANSLATE);
+  base = get_effective_address(base, MEM_TYPE_WRITE);
+  if (s != NULL) save_globals(s);
 #ifdef CONFIG_AME_MATRIX_PAGE_CHECK
   ame_matrix_page_check_preflight_write(s, base, stride, row, column, msew,
                                         transpose, m_name, mreg_id);
 #endif
   if (mmu_mode == MMU_TRANSLATE) {
-    mmu_mode = isa_mmu_check(base, msew, MEM_TYPE_WRITE);
+    // Keep the original ordinary-matrix write-side check length (msew);
+    // packed nibble accesses translate one byte.
+    int check_len = msew == MSEW_PACKED4 ? 1 : msew;
+    mmu_mode = isa_mmu_check(base, check_len, MEM_TYPE_WRITE);
   }
   if (mmu_mode == MMU_DIRECT) {
     paddr_write_matrix(base, stride, row, column, msew, transpose, cpu.mode, base, m_name, mreg_id);

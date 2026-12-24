@@ -19,7 +19,16 @@
 #define __RISCV64_MREG_H__
 
 #include "common.h"
-#include "ame/raw-fp4.h"
+
+static inline uint8_t get_packed_nibble(uint8_t packed_byte, int logical_index) {
+  return (packed_byte >> ((logical_index & 1) << 2)) & 0xf;
+}
+
+static inline uint8_t set_packed_nibble(uint8_t packed_byte, int logical_index,
+                                        uint8_t nibble) {
+  uint8_t shift = (logical_index & 1) << 2;
+  return (packed_byte & ~(0xf << shift)) | ((nibble & 0xf) << shift);
+}
 
 #define TLEN   CONFIG_RV_AME_TLEN
 #define TRLEN  CONFIG_RV_AME_TRLEN
@@ -33,7 +42,6 @@
 #define TRENUM32 (TRLEN / 32)
 #define TRENUM16 (TRLEN / 16)
 #define TRENUM8  (TRLEN / 8)
-#define RAW_FP4_TILE_BYTES (ROWNUM * TRENUM8)
 
 #define ALEN     (ROWNUM * ROWNUM * MELEN)
 #define ARLEN    (ROWNUM * MELEN)

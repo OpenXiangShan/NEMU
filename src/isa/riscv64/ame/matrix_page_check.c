@@ -64,9 +64,15 @@ static __attribute__((noreturn)) void
 matrix_page_check_abort_fault(const matrix_page_check_context_t *ctx, int cause,
                               vaddr_t va, int memory_row,
                               uint64_t byte_offset) {
-  const size_t element_bytes = (size_t)1 << ctx->msew;
-  const int memory_column = (int)(byte_offset / element_bytes);
-  const int element_offset = (int)(byte_offset % element_bytes);
+  int memory_column, element_offset;
+  if (ctx->msew == MSEW_PACKED4) {
+    memory_column = (int)(byte_offset * 2);
+    element_offset = 0;
+  } else {
+    const size_t element_bytes = (size_t)1 << ctx->msew;
+    memory_column = (int)(byte_offset / element_bytes);
+    element_offset = (int)(byte_offset % element_bytes);
+  }
   const int row = ctx->transpose ? memory_column : memory_row;
   const int column = ctx->transpose ? memory_row : memory_column;
 
@@ -177,13 +183,13 @@ matrix_page_check_translate(vaddr_t va, size_t len, int type, paddr_t *pa_out,
   return true;
 }
 
-/* MPT and PMPTable permission checks only recognize the standard READ/WRITE
- * access types. In those configurations use the matching standard type for
+/* MPT permission checks only recognize the standard READ/WRITE
+ * access types. In that configuration use the matching standard type for
  * the physical check, while passing the matrix type as trap_type so the
- * original matrix access-fault selection is kept. Other configurations keep
- * the matrix access type for PMP/PMA. */
+ * original matrix access-fault selection is kept. PMPTable and other
+ * configurations keep the matrix access type for PMP/PMA. */
 static inline int matrix_page_check_paddr_type(bool is_store) {
-#if defined(CONFIG_RV_MPT_CHECK) || defined(CONFIG_PMPTABLE_EXTENSION)
+#if defined(CONFIG_RV_MPT_CHECK)
   return is_store ? MEM_TYPE_WRITE : MEM_TYPE_READ;
 #else
   return is_store ? MEM_TYPE_MATRIX_WRITE : MEM_TYPE_MATRIX_READ;
@@ -221,9 +227,11 @@ static void matrix_page_check_core(const Decode *s, vaddr_t base,
                                    vaddr_t stride, int row, int column,
                                    int msew, bool transpose, bool is_store,
                                    char m_name, int mreg_id) {
-  /* Ordinary AME paths only. Raw FP4 (MSEW_FP4) never reaches vaddr matrix
-   * entry points; invalid geometry is kept as the pre-existing EX_II. */
-  if (unlikely(msew < 0 || msew > 2 || row < 0 || column < 0)) {
+  /* Ordinary and packed matrix entries share this preflight. MSEW_PACKED4
+   * uses one-byte access units and packed row bytes; invalid widths keep
+   * the pre-existing EX_II. */
+  if (unlikely((msew != MSEW_PACKED4 && (msew < 0 || msew > 2)) ||
+               row < 0 || column < 0)) {
     longjmp_exception(EX_II);
   }
 
@@ -243,7 +251,7 @@ static void matrix_page_check_core(const Decode *s, vaddr_t base,
   const int memory_rows = transpose ? column : row;
   const int memory_columns = transpose ? row : column;
   const size_t row_bytes = matrix_row_bytes((size_t)memory_columns, msew);
-  const size_t element_bytes = (size_t)1 << msew;
+  const size_t unit_bytes = matrix_row_bytes(1, msew);
   const int mmu_type = is_store ? MEM_TYPE_WRITE : MEM_TYPE_READ;
 
   /* Empty matrix: preserve upstream base translation and one-element
@@ -251,16 +259,14 @@ static void matrix_page_check_core(const Decode *s, vaddr_t base,
   if (memory_rows == 0 || row_bytes == 0) {
     paddr_t base_pa;
     int cause;
-    if (!matrix_page_check_translate(base, element_bytes, mmu_type,
+    if (!matrix_page_check_translate(base, unit_bytes, mmu_type,
                                      &base_pa, &cause)) {
       if (matrix_page_check_is_page_fault(cause)) {
         matrix_page_check_abort_fault(&ctx, cause, base, 0, 0);
       }
       longjmp_exception(cause);
     }
-    const size_t one_element_bytes = matrix_row_bytes(1, msew);
-    matrix_page_check_checked_phys_range(base_pa, one_element_bytes,
-                                         is_store, base);
+    matrix_page_check_checked_phys_range(base_pa, unit_bytes, is_store, base);
     return;
   }
 

@@ -99,13 +99,13 @@ uint8_t *get_mreg_row_addr(int mtr_num, uint64_t mtr_row) {
 
 uint8_t get_mreg_nibble(int mtr_num, uint64_t mtr_row, uint64_t mtr_idx) {
   uint8_t byte = mtreg_l8(mtr_num, mtr_row, mtr_idx >> 1);
-  return raw_fp4_get_nibble(byte, mtr_idx);
+  return get_packed_nibble(byte, mtr_idx);
 }
 
 void set_mreg_nibble(int mtr_num, uint64_t mtr_row, uint64_t mtr_idx,
                      uint8_t src_data) {
   uint8_t *byte = &mtreg_l8(mtr_num, mtr_row, mtr_idx >> 1);
-  *byte = raw_fp4_set_nibble(*byte, mtr_idx, src_data);
+  *byte = set_packed_nibble(*byte, mtr_idx, src_data);
 }
 
 void set_mreg(int mtr_num, uint64_t mtr_row, uint64_t mtr_idx,
