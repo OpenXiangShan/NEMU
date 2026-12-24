@@ -15,6 +15,7 @@
 ***************************************************************************************/
 
 def_EHelper(ecall) {
+  save_globals(s);
 #ifdef CONFIG_RVH
   rtl_trap(s, s->pc, 8 + cpu.mode + (cpu.mode == MODE_S && cpu.v));
 #else
@@ -30,6 +31,7 @@ def_EHelper(ebreak) {
   rtl_hostcall(s, HOSTCALL_EXIT, NULL, &cpu.gpr[10]._64, NULL, 0); // gpr[10] is $a0
   longjmp_context(NEMU_EXEC_END);
 #else // CONFIG_EBREAK_AS_TRAP
+  save_globals(s);
   rtl_trap(s, s->pc, 3);
   rtl_mv(s, s0, t0);
   rtl_priv_jr(s, s0);
@@ -37,17 +39,20 @@ def_EHelper(ebreak) {
 }
 
 def_EHelper(sret) {
+  IFDEF(CONFIG_RV_SMCNTRPMF, save_globals(s));
   *s0 = riscv64_priv_sret();
   rtl_priv_jr(s, s0);
 }
 
 def_EHelper(mret) {
+  IFDEF(CONFIG_RV_SMCNTRPMF, save_globals(s));
   *s0 = riscv64_priv_mret();
   rtl_priv_jr(s, s0);
 }
 
 #ifdef CONFIG_RV_SMRNMI
 def_EHelper(mnret) {
+  IFDEF(CONFIG_RV_SMCNTRPMF, save_globals(s));
   *s0 = riscv64_priv_mnret();
   rtl_priv_jr(s, s0);
 }

@@ -14,6 +14,7 @@
 * See the Mulan PSL v2 for more details.
 ***************************************************************************************/
 
+#include <cpu/cpu.h>
 #include <cpu/difftest.h>
 #include "../local-include/trigger.h"
 #include "../local-include/csr.h"
@@ -76,7 +77,7 @@ static word_t get_trap_pc(word_t xtvec, word_t xcause) {
   return (is_intr && mode == 1) ? (base + (cause_no << 2)) : base;
 }
 
-word_t raise_intr(word_t NO, vaddr_t epc) {
+static word_t take_trap(word_t NO, vaddr_t epc) {
   IFDEF(CONFIG_SHARE, csr_difftest_mark_dirty());
   IFDEF(CONFIG_TDATA1_ICOUNT, trigger_icount_trap(cpu.TM));
 #ifdef CONFIG_RV_SDTRIG
@@ -418,9 +419,34 @@ word_t raise_intr(word_t NO, vaddr_t epc) {
     cpu.TM->trap_action = TRIG_ACTION_NONE;
     triggered_tval = 0;
     cpu.TM->breakpoint_no_address = true;
-    return raise_intr(EX_BP, trap_pc);
+    return take_trap(EX_BP, trap_pc);
   }
 #endif
+  return trap_pc;
+}
+
+word_t raise_intr(word_t NO, vaddr_t epc) {
+  // Interrupts and longjmp exceptions arrive after the previous instructions
+  // have been accounted for. The trap itself does not consume another step.
+  if (ISDEF(CONFIG_RV_SMCNTRPMF)) {
+    word_t instr_count = get_abs_instr_count();
+    counter_inhibit_t old = riscv64_counter_inhibit();
+    word_t trap_pc = take_trap(NO, epc);
+    riscv64_rebase_counters(old, instr_count);
+    return trap_pc;
+  }
+  return take_trap(NO, epc);
+}
+
+word_t riscv64_raise_instr_trap(word_t cause, vaddr_t epc) {
+  // ECALL and EBREAK consume an execution step but do not retire.
+  IFDEF(CONFIG_RV_SMCNTRPMF, word_t instr_count = get_abs_instr_count_csr());
+  counter_inhibit_t old = riscv64_counter_inhibit();
+  word_t trap_pc = take_trap(cause, epc);
+  if (ISDEF(CONFIG_ENABLE_INSTR_CNT)) {
+    if (!old.ir) minstret->val--;
+    IFDEF(CONFIG_RV_SMCNTRPMF, riscv64_rebase_counters(old, instr_count + 1));
+  }
   return trap_pc;
 }
 

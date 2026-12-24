@@ -954,55 +954,69 @@ inline word_t gen_status_sd(word_t status) {
 
 #ifdef CONFIG_RV_SMCNTRPMF
 static inline bool inhibit_smcntrpmf(word_t current_cfg) {
-  bool inhibit = false;
-  mcyclecfg_t* cfg = (mcyclecfg_t*)&current_cfg;
-  inhibit =
+  const mcyclecfg_t cfg = { .val = current_cfg };
 #ifdef CONFIG_RVH
-    (cpu.mode == MODE_S && cpu.v && cfg->vsinh) ||
-    (cpu.mode == MODE_U && cpu.v && cfg->vuinh) ||
+  if (cpu.v) {
+    return (cpu.mode == MODE_S && cfg.vsinh) ||
+           (cpu.mode == MODE_U && cfg.vuinh);
+  }
 #endif // CONFIG_RVH
-    (cpu.mode == MODE_M && cfg->minh) ||
-    (cpu.mode == MODE_S && cfg->sinh) ||
-    (cpu.mode == MODE_U && cfg->uinh);
-  return inhibit;
+  return (cpu.mode == MODE_M && cfg.minh) ||
+         (cpu.mode == MODE_S && cfg.sinh) ||
+         (cpu.mode == MODE_U && cfg.uinh);
 }
 #endif // CONFIG_RV_SMCNTRPMF
 
+counter_inhibit_t riscv64_counter_inhibit(void) {
+  return (counter_inhibit_t) {
+    .cy = MUXDEF(CONFIG_RV_CSR_MCOUNTINHIBIT_CNTR, mcountinhibit->cy, false) ||
+          MUXDEF(CONFIG_RV_SMCNTRPMF, inhibit_smcntrpmf(mcyclecfg->val), false),
+    .ir = MUXDEF(CONFIG_RV_CSR_MCOUNTINHIBIT_CNTR, mcountinhibit->ir, false) ||
+          MUXDEF(CONFIG_RV_SMCNTRPMF, inhibit_smcntrpmf(minstretcfg->val), false),
+  };
+}
+
+// An inhibited counter stores its value directly. A running counter stores
+// an offset from the execution count at the same instruction boundary.
+static inline void rebase_counters(counter_inhibit_t old, counter_inhibit_t next, word_t count) {
+  if (old.cy != next.cy) mcycle->val += next.cy ? count : -count;
+  if (old.ir != next.ir) minstret->val += next.ir ? count : -count;
+}
+
+void riscv64_rebase_counters(counter_inhibit_t old, word_t count) {
+  rebase_counters(old, riscv64_counter_inhibit(), count);
+}
+
+static inline void account_xret(counter_inhibit_t old) {
+  // xRET retires in its originating mode, before the new filters apply.
+  if (ISDEF(CONFIG_RV_SMCNTRPMF) && ISDEF(CONFIG_ENABLE_INSTR_CNT)) {
+    riscv64_rebase_counters(old, get_abs_instr_count_csr() + 1);
+  }
+}
+
 static inline word_t get_mcycle() {
-  bool inhibit =
-    MUXDEF(CONFIG_RV_CSR_MCOUNTINHIBIT_CNTR, mcountinhibit->cy, false) ||
-    MUXDEF(CONFIG_RV_SMCNTRPMF, inhibit_smcntrpmf(mcyclecfg->val), false);
-  if (inhibit) {
+  if (riscv64_counter_inhibit().cy) {
     return mcycle->val;
   }
   return mcycle->val + get_abs_instr_count_csr();
 }
 
 static inline word_t get_minstret() {
-  bool inhibit =
-    MUXDEF(CONFIG_RV_CSR_MCOUNTINHIBIT_CNTR, mcountinhibit->ir, false) ||
-    MUXDEF(CONFIG_RV_SMCNTRPMF, inhibit_smcntrpmf(minstretcfg->val), false);
-  if (inhibit) {
+  if (riscv64_counter_inhibit().ir) {
     return minstret->val;
   }
   return minstret->val + get_abs_instr_count_csr();
 }
 
 static inline word_t set_mcycle(word_t src) {
-  bool inhibit =
-    MUXDEF(CONFIG_RV_CSR_MCOUNTINHIBIT_CNTR, mcountinhibit->cy, false) ||
-    MUXDEF(CONFIG_RV_SMCNTRPMF, inhibit_smcntrpmf(mcyclecfg->val), false);
-  if (inhibit) {
+  if (riscv64_counter_inhibit().cy) {
     return src;
   }
   return src - get_abs_instr_count_csr();
 }
 
 static inline word_t set_minstret(word_t src) {
-  bool inhibit =
-    MUXDEF(CONFIG_RV_CSR_MCOUNTINHIBIT_CNTR, mcountinhibit->ir, false) ||
-    MUXDEF(CONFIG_RV_SMCNTRPMF, inhibit_smcntrpmf(minstretcfg->val), false);
-  if (inhibit) {
+  if (riscv64_counter_inhibit().ir) {
     return src;
   }
   return src - get_abs_instr_count_csr();
@@ -1420,20 +1434,9 @@ static inline void update_counter_inhibit(word_t src, word_t csrid) {
   bool new_cy = new_cy_cinhibit || new_cy_cfg;
   bool new_ir = new_ir_cinhibit || new_ir_cfg;
 
-  uint64_t abs_instr_count = get_abs_instr_count_csr();
-
-  if (old_cy && !new_cy) { // CY: 1 -> 0
-    mcycle->val = mcycle->val - abs_instr_count;
-  }
-  if (!old_cy && new_cy) { // CY: 0 -> 1
-    mcycle->val = mcycle->val + abs_instr_count;
-  }
-  if (old_ir && !new_ir) { // IR: 1 -> 0
-    minstret->val = minstret->val - abs_instr_count;
-  }
-  if (!old_ir && new_ir) { // IR: 0 -> 1
-    minstret->val = minstret->val + abs_instr_count;
-  }
+  rebase_counters((counter_inhibit_t){ .cy = old_cy, .ir = old_ir },
+                  (counter_inhibit_t){ .cy = new_cy, .ir = new_ir },
+                  get_abs_instr_count_csr());
 }
 #endif
 
@@ -3820,6 +3823,7 @@ static bool __attribute__((unused)) vsretTo (cpu_mode_t mode) {
 /// @return the next PC after SRET
 word_t riscv64_priv_sret() {
   IFDEF(CONFIG_SHARE, csr_difftest_mark_dirty());
+  counter_inhibit_t old = riscv64_counter_inhibit();
 #ifdef CONFIG_RVH
   if (cpu.v == 1){
     if((cpu.mode == MODE_S && hstatus->vtsr) || cpu.mode < MODE_S){
@@ -3839,6 +3843,7 @@ word_t riscv64_priv_sret() {
     cpu.elp = target_zicfilp_en ? vsstatus->spelp : ELP_NO_LP_EXPECTED;
     vsstatus->spelp = ELP_NO_LP_EXPECTED;
 #endif
+    account_xret(old);
     return vsepc->val;
   }
 #endif // CONFIG_RVH
@@ -3880,6 +3885,7 @@ word_t riscv64_priv_sret() {
   cpu.elp = riscv64_zicfilp_enabled(target_mode, target_virtual) ? mstatus->spelp : ELP_NO_LP_EXPECTED;
   mstatus->spelp = ELP_NO_LP_EXPECTED;
 #endif
+  account_xret(old);
   return sepc->val;
 }
 
@@ -3890,6 +3896,7 @@ word_t riscv64_priv_mret() {
     longjmp_exception(EX_II);
   }
   IFDEF(CONFIG_SHARE, csr_difftest_mark_dirty());
+  counter_inhibit_t old = riscv64_counter_inhibit();
 #ifdef CONFIG_RV_CFI
   uint32_t target_mode = mstatus->mpp;
   bool target_virtual = MUXDEF(CONFIG_RVH, (mstatus->mpp != MODE_M && mstatus->mpv), false);
@@ -3924,6 +3931,7 @@ word_t riscv64_priv_mret() {
   mstatus->mpelp = ELP_NO_LP_EXPECTED;
 #endif
   Loge("Executing mret to 0x%lx", mepc->val);
+  account_xret(old);
   return mepc->val;
 }
 
@@ -3935,6 +3943,7 @@ word_t riscv64_priv_mnret() {
   if (cpu.mode < MODE_M) {
     longjmp_exception(EX_II);
   }
+  counter_inhibit_t old = riscv64_counter_inhibit();
 #ifdef CONFIG_RV_CFI
   uint32_t target_mode = mnstatus->mnpp;
   bool target_virtual = MUXDEF(CONFIG_RVH, (mnstatus->mnpp != MODE_M && mnstatus->mnpv), false);
@@ -3974,6 +3983,7 @@ word_t riscv64_priv_mnret() {
 #endif
   update_mmu_state();
   Loge("Executing mnret to 0x%lx", mnepc->val);
+  account_xret(old);
   return mnepc->val;
 }
 #endif // CONFIG_RV_SMRNMI
@@ -4114,7 +4124,7 @@ void isa_hostcall(uint32_t id, rtlreg_t *dest, const rtlreg_t *src1,
       break;
 #else
     case HOSTCALL_TRAP:
-      ret = raise_intr(imm, *src1);
+      ret = riscv64_raise_instr_trap(imm, *src1);
       set_sys_state_flag(SYS_STATE_FLUSH_TCACHE);
       break;
 #endif

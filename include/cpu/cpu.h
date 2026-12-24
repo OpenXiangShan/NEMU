@@ -82,6 +82,11 @@ void clint_restore_snapshot(uint64_t restore_inst_cnt);
 struct lightqs_reg_ss {
   uint64_t inst_cnt;
   uint64_t br_cnt;
+  uint64_t mcycle, minstret;
+  IFDEF(CONFIG_RV_CSR_MCOUNTINHIBIT_CNTR, uint64_t mcountinhibit;)
+  IFDEF(CONFIG_RV_SMCNTRPMF, uint64_t mcyclecfg;)
+  IFDEF(CONFIG_RV_SMCNTRPMF, uint64_t minstretcfg;)
+  IFDEF(CONFIG_RVH, bool v;)
   // snapshot stores GPR CSR
   uint64_t mstatus, mcause, mepc, sstatus, scause, sepc,
   satp, mip, mie, mscratch, sscratch, mideleg, medeleg,
