@@ -129,7 +129,7 @@
 
 #ifdef CONFIG_RV_MPT_CHECK
   #define SYS_MPT_INSTR_TERNARY(f) \
-    f(mfence)
+    f(mpt_mfence)
 #else // CONFIG_RVH
   #define SYS_MPT_INSTR_TERNARY(f)
 #endif
