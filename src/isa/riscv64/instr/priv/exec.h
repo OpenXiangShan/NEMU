@@ -75,7 +75,7 @@ def_EHelper(sfence_vma) {
 }
 
 #ifdef CONFIG_RV_MPT_CHECK
-def_EHelper(mfence) {
+def_EHelper(mpt_mfence) {
   riscv64_mfence();
   rtl_priv_next(s);
 }
