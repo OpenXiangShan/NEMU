@@ -1568,7 +1568,8 @@ inline void update_vstopi() {
   uint64_t vstopi_gather = get_vsip() & get_vsie() & EXCLUDE_SEI_MASK;
   set_viprios_sort(vstopi_gather);
 
-  uint8_t vs_iid_idx = high_iprio(cpu.VSIpriosSort, IRQ_VSEIP);
+  // VSIP and VSIE use guest interrupt IDs. Rank candidates against SEI (9).
+  uint8_t vs_iid_idx = high_iprio(cpu.VSIpriosSort, IRQ_SEIP);
   uint8_t vs_iid_num = interrupt_default_prio[vs_iid_idx];
   uint8_t vs_prio_num = cpu.VSIpriosSort->ipriosEnable[vs_iid_idx].priority;
 
@@ -1596,15 +1597,14 @@ inline void update_vstopi() {
   bool C1GreaterThan255 = vstopei_tmp.iprio > 0xff;
   bool C4IsZero = vs_prio_num == 0;
   bool C2C5IsZero = hvictl->iprio == 0;
-  bool C4HighVSEI = vs_iid_idx < get_prio_idx_in_group(IRQ_VSEIP);
-  bool SEIHighC4 = get_prio_idx_in_group(IRQ_SEIP) < vs_iid_idx;
+  bool C4HighSEI = vs_iid_idx < get_prio_idx_in_group(IRQ_SEIP);
 
   uint16_t iprioC1 = vstopei_tmp.iprio;
   uint16_t iprioC2C5 = hvictl->iprio;
   uint16_t iprioC4 = vs_prio_num;
 
   uint8_t iprioC1Tmp = iprioC1 & 0xff;
-  uint8_t iprioC4Tmp = C4IsZero ? C4HighVSEI ? 0 : 0xff : iprioC4;
+  uint8_t iprioC4Tmp = C4IsZero ? C4HighSEI ? 0 : 0xff : iprioC4;
   uint8_t iprioC3C5Tmp = C2C5IsZero ? hvictlDPR : iprioC2C5;
 
   uint8_t iprioC1GreaterThan255 = C1GreaterThan255 ? 0xff : iprioC1Tmp;
@@ -1618,14 +1618,14 @@ inline void update_vstopi() {
   uint16_t iidC1C4 = 0;
   uint8_t iprioC1C4 = 0;
   if (C4IsZero) {
-    iidC1C4 = C4HighVSEI ? iidOnlyC4 : iidOnlyC1;
-    iprioC1C4 = C4HighVSEI ? 0 : iprioC1GreaterThan255;
+    iidC1C4 = C4HighSEI ? iidOnlyC4 : iidOnlyC1;
+    iprioC1C4 = C4HighSEI ? 0 : iprioC1GreaterThan255;
   } else if (iprioC1 < iprioC4) {
     iidC1C4 = iidOnlyC1;
     iprioC1C4 = iprioC1Tmp;
   } else if (iprioC1 == iprioC4) {
-    iidC1C4 = SEIHighC4 ? iidOnlyC1 : iidOnlyC4;
-    iprioC1C4 = SEIHighC4 ? iprioC1Tmp : iprioC4;
+    iidC1C4 = C4HighSEI ? iidOnlyC4 : iidOnlyC1;
+    iprioC1C4 = iprioC4;
   } else {
     iidC1C4 = iidOnlyC4;
     iprioC1C4 = iprioC4;
@@ -1649,20 +1649,20 @@ inline void update_vstopi() {
   uint16_t iidC2C4 = 0;
   uint8_t iprioC2C4 = 0;
   if (C4IsZero) {
-    iidC2C4 = C4HighVSEI ? iidOnlyC4 : iidOnlyC1;
-    iprioC2C4 = C4HighVSEI ? 0 : iprioC2C5;
+    iidC2C4 = C4HighSEI ? iidOnlyC4 : iidOnlyC1;
+    iprioC2C4 = C4HighSEI ? 0 : iprioC2C5;
   } else if (iprioC2C5 < iprioC4) {
     iidC2C4 = iidOnlyC1;
     iprioC2C4 = iprioC2C5;
   } else if (iprioC2C5 == iprioC4) {
-    iidC2C4 = SEIHighC4 ? iidOnlyC1 : iidOnlyC4;
-    iprioC2C4 = SEIHighC4 ? iprioC2C5 : iprioC4;
+    iidC2C4 = C4HighSEI ? iidOnlyC4 : iidOnlyC1;
+    iprioC2C4 = iprioC4;
   } else {
     iidC2C4 = iidOnlyC4;
     iprioC2C4 = iprioC4;
   }
 
-  uint16_t iidC3C4 = C4IsZero ? C4HighVSEI ? iidOnlyC4 : iidOnlyC1 : iidOnlyC4;
+  uint16_t iidC3C4 = C4IsZero ? C4HighSEI ? iidOnlyC4 : iidOnlyC1 : iidOnlyC4;
   uint8_t iprioC3C4 = iprioC4Tmp;
   uint16_t iidC3C5 = C2C5IsZero ? hvictl->dpr ? iidOnlyC5 : iidOnlyC1 : iidOnlyC5;
   uint8_t iprioC3C5 = iprioC3C5Tmp;
