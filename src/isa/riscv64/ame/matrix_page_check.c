@@ -177,19 +177,6 @@ matrix_page_check_translate(vaddr_t va, size_t len, int type, paddr_t *pa_out,
   return true;
 }
 
-/* MPT and PMPTable permission checks only recognize the standard READ/WRITE
- * access types. In those configurations use the matching standard type for
- * the physical check, while passing the matrix type as trap_type so the
- * original matrix access-fault selection is kept. Other configurations keep
- * the matrix access type for PMP/PMA. */
-static inline int matrix_page_check_paddr_type(bool is_store) {
-#if defined(CONFIG_RV_MPT_CHECK) || defined(CONFIG_PMPTABLE_EXTENSION)
-  return is_store ? MEM_TYPE_WRITE : MEM_TYPE_READ;
-#else
-  return is_store ? MEM_TYPE_MATRIX_WRITE : MEM_TYPE_MATRIX_READ;
-#endif
-}
-
 /* One physical permission + PMEM coverage check for a whole segment. If
  * check_paddr returns false without raising, or the PMEM coverage check fails,
  * raise the original guest access fault with the current segment VA. */
@@ -197,8 +184,7 @@ static inline void
 matrix_page_check_checked_phys_range(paddr_t pa, size_t len, bool is_store,
                                      vaddr_t va) {
   const int matrix_type = is_store ? MEM_TYPE_MATRIX_WRITE : MEM_TYPE_MATRIX_READ;
-  if (!check_paddr(pa, (int)len, matrix_page_check_paddr_type(is_store),
-                   matrix_type, cpu.mode, va) ||
+  if (!check_paddr(pa, (int)len, matrix_type, matrix_type, cpu.mode, va) ||
       !matrix_page_check_pmem_range(pa, len)) {
     matrix_page_check_raise_access_fault(is_store, va);
   }

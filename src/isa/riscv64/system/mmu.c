@@ -48,7 +48,7 @@ typedef union PageTableEntry {
 static inline int ptw_access_fault_cause(int trap_type) {
   // Page-table reads report the fault class of the original instruction.
   if (trap_type == MEM_TYPE_IFETCH) return EX_IAF;
-  if (trap_type == MEM_TYPE_WRITE || cpu.amo ||
+  if (trap_type == MEM_TYPE_WRITE || trap_type == MEM_TYPE_MATRIX_WRITE || cpu.amo ||
       MUXDEF(CONFIG_RV_CFI, cpu.shadow_stack_access, false)) return EX_SAF;
   return EX_LAF;
 }
@@ -676,7 +676,8 @@ static word_t pte_read(paddr_t addr, int type, int mode, vaddr_t vaddr) {
   }
 #endif
   int paddr_read_type = type == MEM_TYPE_IFETCH ? MEM_TYPE_IFETCH_READ :
-                        type == MEM_TYPE_WRITE  ? MEM_TYPE_WRITE_READ  :
+                        (type == MEM_TYPE_WRITE || type == MEM_TYPE_MATRIX_WRITE) ?
+                                                  MEM_TYPE_WRITE_READ  :
                                                   MEM_TYPE_READ;
 #ifdef CONFIG_RV_CFI
   bool old_shadow_stack_access = cpu.shadow_stack_access;
@@ -859,7 +860,7 @@ static paddr_t ptw(vaddr_t vaddr, int type) {
   #endif //CONFIG_RVH
 #ifndef CONFIG_SHARE
   // update a/d by hardware
-  is_write = (type == MEM_TYPE_WRITE);
+  is_write = (type == MEM_TYPE_WRITE || type == MEM_TYPE_MATRIX_WRITE);
   if (!pte.a || (!pte.d && is_write)) {
     cpu.trapInfo.tval = vaddr;
     switch (type)
@@ -869,10 +870,12 @@ static paddr_t ptw(vaddr_t vaddr, int type) {
       longjmp_exception(EX_IPF);
       break;
     case MEM_TYPE_READ:
+    case MEM_TYPE_MATRIX_READ:
       ex = cpu.amo ? EX_SPF : EX_LPF;
       longjmp_exception(ex);
       break;
     case MEM_TYPE_WRITE:
+    case MEM_TYPE_MATRIX_WRITE:
       longjmp_exception(EX_SPF);
       break;
     default:
@@ -1305,7 +1308,7 @@ inline int isa_mmu_check(vaddr_t vaddr, int len, int type) {
 #else
       longjmp_exception(EX_IPF);
 #endif
-    } else if(type == MEM_TYPE_READ){
+    } else if(type == MEM_TYPE_READ || type == MEM_TYPE_MATRIX_READ){
       cpu.trapInfo.tval = vaddr;
 #ifdef CONFIG_RVH
       int ex;
@@ -1457,6 +1460,8 @@ int force_raise_pf_record(vaddr_t vaddr, int type) {
 
 int force_raise_pf(vaddr_t vaddr, int type){
   bool ifetch = (type == MEM_TYPE_IFETCH);
+  if (type == MEM_TYPE_MATRIX_READ) type = MEM_TYPE_READ;
+  else if (type == MEM_TYPE_MATRIX_WRITE) type = MEM_TYPE_WRITE;
 
   if(cpu.guided_exec && cpu.execution_guide.force_raise_exception){
     if(ifetch && cpu.execution_guide.exception_num == EX_IPF){
@@ -1552,6 +1557,8 @@ int force_raise_gpf_record(vaddr_t vaddr, int type) {
 
 int force_raise_gpf(vaddr_t vaddr, int type){
   bool ifetch = (type == MEM_TYPE_IFETCH);
+  if (type == MEM_TYPE_MATRIX_READ) type = MEM_TYPE_READ;
+  else if (type == MEM_TYPE_MATRIX_WRITE) type = MEM_TYPE_WRITE;
 
   if(cpu.guided_exec && cpu.execution_guide.force_raise_exception){
     if(ifetch && cpu.execution_guide.exception_num == EX_IGPF){
@@ -1741,10 +1748,10 @@ bool pmptable_check_permission(word_t offset, word_t root_table_base, int type, 
       return (perm & R_BIT) && (perm & X_BIT);
     }
     if (type == MEM_TYPE_READ || type == MEM_TYPE_IFETCH_READ
-        || type == MEM_TYPE_WRITE_READ) {
+        || type == MEM_TYPE_WRITE_READ || type == MEM_TYPE_MATRIX_READ) {
       return perm & R_BIT;
     }
-    else if (type == MEM_TYPE_WRITE) {
+    else if (type == MEM_TYPE_WRITE || type == MEM_TYPE_MATRIX_WRITE) {
       return perm & W_BIT;
     }
     else if (type == MEM_TYPE_IFETCH) {
@@ -1866,10 +1873,10 @@ bool isa_mpt_check_permission(paddr_t addr, int len, int type, int out_mode) {
   if (type == MEM_TYPE_READ_EXEC) {
     return_val = (mpt_perm & R_BIT) && (mpt_perm & X_BIT);
   }
-  else if (type == MEM_TYPE_READ || type == MEM_TYPE_IFETCH_READ || type == MEM_TYPE_WRITE_READ) {
+  else if (type == MEM_TYPE_READ || type == MEM_TYPE_IFETCH_READ || type == MEM_TYPE_WRITE_READ || type == MEM_TYPE_MATRIX_READ) {
     return_val= mpt_perm & R_BIT;
   }
-  else if (type == MEM_TYPE_WRITE) {
+  else if (type == MEM_TYPE_WRITE || type == MEM_TYPE_MATRIX_WRITE) {
     return_val= mpt_perm & W_BIT;
   }
   else if (type == MEM_TYPE_IFETCH) {
