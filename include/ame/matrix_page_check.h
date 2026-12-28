@@ -10,7 +10,8 @@ struct Decode;
 #ifdef CONFIG_AME_MATRIX_PAGE_CHECK
 
 /*
- * Complete PAGE_CHECK preflight for ordinary AME matrix load/store.
+ * Complete PAGE_CHECK preflight for AME matrix load/store, including
+ * ordinary widths and the packed INT4/UINT4/NVFP4/MXFP4/MXINT4 formats.
  *
  * On success, control returns to the original upstream address-translation
  * and physical-access path; no physical address is returned or cached. The

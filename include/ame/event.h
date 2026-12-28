@@ -5,7 +5,8 @@
 
 #ifdef CONFIG_RV_AME
 
-enum { MSEW_SCALE = 4, MSEW_FP4 = 7 };
+// INT4/UINT4/NVFP4/MXFP4/MXINT4 share the MSEW=7 AMU ABI width.
+enum { MSEW_SCALE = 4, MSEW_PACKED4 = 7 };
 
 // The field order is part of the AMU control ABI shared with XSAI.
 typedef struct {

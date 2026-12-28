@@ -297,16 +297,20 @@ config AME_MATRIX_PAGE_CHECK
   bool "Check AME matrix memory mapping coverage"
   default n
   help
-    Enable a complete page-level preflight for ordinary AME matrix loads
-    and stores. Every accessed byte range is translated and checked for
-    physical permissions and PMEM coverage before dispatch. Pages in stride
-    gaps that are not part of any accessed row are skipped. The whole
-    accessed footprint must map contiguously: a page fault or mapping
-    discontinuity aborts with a [NEMU][MATRIX_PAGE_CHECK] diagnostic before
-    any data transfer. Physical permission or PMEM coverage failures raise
-    the normal guest access-fault exception. Raw FP4 paths are not covered.
-    This option is independent of AME_MEM_ACCESS_CHECK and is intended for
-    diagnostics; disable it for performance.
+    Enable a complete page-level preflight for AME matrix loads and stores.
+    This covers ordinary matrix element widths and the five packed nibble
+    formats (INT4, UINT4, NVFP4, MXFP4 and MXINT4, one byte per packed access).
+    Every accessed byte range is translated and checked for physical
+    permissions and PMEM coverage before dispatch. Pages in stride gaps that
+    are not part of any accessed row are skipped. The whole accessed footprint
+    must map contiguously: a page fault or mapping discontinuity aborts with
+    a [NEMU][MATRIX_PAGE_CHECK] diagnostic before any data transfer. Physical
+    permission or PMEM coverage failures raise the normal guest access-fault
+    exception. Without this option matrix accesses translate only the base
+    address and assume the accessed footprint is physically contiguous; packed
+    nibble accesses still use a one-byte base translation. This option is
+    independent of AME_MEM_ACCESS_CHECK and is intended for diagnostics;
+    disable it for performance.
 
 config DIFFTEST_REF_QEMU
   depends on DIFFTEST_REF_QEMU_DL || DIFFTEST_REF_QEMU_SOCKET
