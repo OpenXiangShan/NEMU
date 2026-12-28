@@ -555,7 +555,8 @@ void difftest_trigger_checkpoint(const char *base_filepath) {
     return;
   }
 
-  set_store_cpt_in_flash(true);
+  // The FPGA FORK host restores a single memory image.
+  set_store_cpt_in_flash(ISNDEF(CONFIG_FAST_REF));
   serialize_checkpoint(base_filepath);
 }
 
