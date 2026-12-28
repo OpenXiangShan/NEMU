@@ -121,6 +121,11 @@ void init_iprio() {
   cpu.MIpriosSort  = (IpriosSort*) malloc(sizeof (IpriosSort));
   cpu.SIpriosSort  = (IpriosSort*) malloc(sizeof (IpriosSort));
   cpu.VSIpriosSort = (IpriosSort*) malloc(sizeof (IpriosSort));
+  cpu.imsic_m = (ImsicFile*) calloc(1, sizeof(ImsicFile));
+  cpu.imsic_s = (ImsicFile*) calloc(1, sizeof(ImsicFile));
+#ifdef CONFIG_RVH
+  cpu.imsic_guest = (ImsicFile*) calloc(CONFIG_GEILEN > 0 ? CONFIG_GEILEN : 1, sizeof(ImsicFile));
+#endif
   for (int i = 0; i < IPRIO_NUM; i++) {
     cpu.MIprios->iprios[i].val = 0;
     cpu.SIprios->iprios[i].val = 0;
@@ -627,6 +632,163 @@ static inline word_t* csr_decode(uint32_t addr) {
                        (1 << EX_SWC) | \
                        (1 << EX_HWE))
 #endif
+
+#ifdef CONFIG_RV_IMSIC
+static inline ImsicFile* imsic_guest_file(void) {
+#ifdef CONFIG_RVH
+  if (hstatus->vgein == 0 || hstatus->vgein > CONFIG_GEILEN) {
+    return NULL;
+  }
+  return &cpu.imsic_guest[hstatus->vgein - 1];
+#else
+  return NULL;
+#endif
+}
+
+static inline uint64_t imsic_indirect_read(ImsicFile *file, uint64_t iselect) {
+#ifdef CONFIG_SHARE
+  // Shared mode takes external interrupt state from the DUT; there is no
+  // difftest interface for the full eip/eie arrays, so keep the existing
+  // read-as-zero behavior for indirect interrupt-file registers.
+  (void)file;
+  (void)iselect;
+  return 0;
+#else
+  if (file == NULL) {
+    return 0;
+  }
+  if (iselect == 0x70) {
+    return file->eidelivery;
+  }
+  if (iselect == 0x72) {
+    return file->eithreshold;
+  }
+  if (iselect >= 0x80 && iselect <= 0xBF && !(iselect & 1)) {
+    return ((iselect - 0x80) >> 1) == 0 ? (file->eip & ~1ULL) : 0;
+  }
+  if (iselect >= 0xC0 && iselect <= 0xFF && !(iselect & 1)) {
+    return ((iselect - 0xC0) >> 1) == 0 ? (file->eie & ~1ULL) : 0;
+  }
+  return 0;
+#endif
+}
+
+static inline void imsic_indirect_write(ImsicFile *file, uint64_t iselect, uint64_t val) {
+#ifdef CONFIG_SHARE
+  // See imsic_indirect_read(): the DUT owns the interrupt-file state in
+  // shared mode, and the current difftest interface does not expose eip/eie.
+  (void)file;
+  (void)iselect;
+  (void)val;
+  return;
+#else
+  if (file == NULL) {
+    return;
+  }
+  if (iselect == 0x70) {
+    // WARL: support 0 and 1; map all other written values to 0.
+    file->eidelivery = (val == 1) ? 1 : 0;
+  } else if (iselect == 0x72) {
+    // WLRL: legal values are 0..IMSIC_MAX_ID.
+    file->eithreshold = (val <= IMSIC_MAX_ID) ? val : IMSIC_MAX_ID;
+  } else if (iselect >= 0x80 && iselect <= 0xBF && !(iselect & 1)) {
+    if (((iselect - 0x80) >> 1) == 0) {
+      file->eip = val & ~1ULL;
+    }
+  } else if (iselect >= 0xC0 && iselect <= 0xFF && !(iselect & 1)) {
+    if (((iselect - 0xC0) >> 1) == 0) {
+      file->eie = val & ~1ULL;
+    }
+  }
+#endif
+}
+
+static inline uint64_t imsic_file_topei(const ImsicFile *file) {
+  if (file == NULL) {
+    return 0;
+  }
+  uint64_t eligible = file->eip & file->eie & ~1ULL;
+  if (file->eithreshold != 0) {
+    uint64_t limit = file->eithreshold;
+    uint64_t mask = (limit >= 64) ? ~0ULL : ((1ULL << limit) - 1);
+    eligible &= mask;
+  }
+  if (eligible == 0) {
+    return 0;
+  }
+  uint64_t id = __builtin_ctzll(eligible);
+  return (id << 16) | id;
+}
+
+static inline bool imsic_file_output(const ImsicFile *file) {
+  return file != NULL && file->eidelivery == 1 && imsic_file_topei(file) != 0;
+}
+
+static inline bool imsic_m_irq_pending(void) {
+#ifdef CONFIG_SHARE
+  return false;
+#else
+  return imsic_file_output(cpu.imsic_m);
+#endif
+}
+
+static inline bool imsic_s_irq_pending(void) {
+#ifdef CONFIG_SHARE
+  return false;
+#else
+  return imsic_file_output(cpu.imsic_s);
+#endif
+}
+
+static inline bool imsic_guest_vseip_pending(void) {
+#ifdef CONFIG_SHARE
+  return false;
+#else
+  return imsic_file_output(imsic_guest_file());
+#endif
+}
+
+#ifdef CONFIG_RVH
+static inline word_t get_hgeip(void) {
+  word_t val = hgeip->val;
+#ifndef CONFIG_SHARE
+  for (int g = 1; g <= CONFIG_GEILEN; g++) {
+    if (imsic_file_output(&cpu.imsic_guest[g - 1])) {
+      val |= 1ULL << g;
+    }
+  }
+#endif
+  return val & HGEIP_MASK;
+}
+#endif // CONFIG_RVH
+
+static inline uint64_t imsic_read_topei(const ImsicFile *file, uint64_t old_value) {
+#ifdef CONFIG_SHARE
+  (void)file;
+  return old_value;
+#else
+  (void)old_value;
+  return imsic_file_topei(file);
+#endif
+}
+
+static inline void imsic_claim_topei(ImsicFile *file, uint64_t topei) {
+#ifdef CONFIG_SHARE
+  // The DUT owns interrupt-file pending state in shared mode.
+  (void)file;
+  (void)topei;
+  return;
+#else
+  if (file == NULL || topei == 0) {
+    return;
+  }
+  uint64_t id = (topei >> 16) & 0xfff;
+  if (id >= 1 && id <= IMSIC_MAX_ID) {
+    file->eip &= ~(1ULL << id);
+  }
+#endif
+}
+#endif // CONFIG_RV_IMSIC
 
 #define MEDELEG_MASK (MUXDEF(CONFIG_RV_MEDELEG_IAM, (1 << EX_IAM), 0) | \
                      MUXDEF(CONFIG_RV_MEDELEG_IAF, (1 << EX_IAF), 0) | \
@@ -1222,9 +1384,28 @@ inline word_t get_mip() {
 
   IFDEF(CONFIG_RVH, tmp |= (hvip->vseip | cpu.non_reg_interrupt_pending.platform_irp_vseip) << IRQ_VS_EXT);
 
+#ifdef CONFIG_RV_IMSIC
+  if (imsic_guest_vseip_pending()) {
+    tmp |= 1ULL << IRQ_VS_EXT;
+  }
+#endif
+
   tmp |= (cpu.non_reg_interrupt_pending.platform_irp_meip | cpu.non_reg_interrupt_pending.from_aia_meip) << IRQ_M_EXT;
 
+#ifdef CONFIG_RV_IMSIC
+  if (imsic_s_irq_pending()) {
+    tmp |= 1ULL << IRQ_S_EXT;
+  }
+  if (imsic_m_irq_pending()) {
+    tmp |= 1ULL << IRQ_M_EXT;
+  }
+#endif
+
+#ifdef CONFIG_RV_IMSIC
+  IFDEF(CONFIG_RVH, tmp |= ((get_hgeip() & hgeie->val) != 0) << IRQ_S_GEXT);
+#else
   IFDEF(CONFIG_RVH, tmp |= ((hgeip->val & hgeie->val) != 0) << IRQ_S_GEXT);
+#endif
 
   return tmp;
 }
@@ -1489,7 +1670,14 @@ inline void update_mtopi() {
   uint64_t mtopi_gather = get_mip() & mie->val & (~(mideleg->val));
   bool mtopi_is_not_zero = mtopi_gather != 0;
 
-  set_iprios_sort(mtopi_gather, cpu.MIpriosSort, cpu.MIprios_rdata, IRQ_MEIP, (mtopei_t*)&cpu.fromaia.mtopei);
+#ifdef CONFIG_SHARE
+  mtopei_t *m_topei = (mtopei_t*)&cpu.fromaia.mtopei;
+#else
+  uint64_t m_topei_val = imsic_file_topei(cpu.imsic_m);
+  mtopei_t *m_topei = (mtopei_t*)&m_topei_val;
+  cpu.external_interrupt_select = imsic_file_output(cpu.imsic_m);
+#endif
+  set_iprios_sort(mtopi_gather, cpu.MIpriosSort, cpu.MIprios_rdata, IRQ_MEIP, m_topei);
 
   uint8_t m_iid_idx = high_iprio(cpu.MIpriosSort, IRQ_MEIP);
   uint8_t m_iid_num = interrupt_default_prio[m_iid_idx];
@@ -1527,7 +1715,20 @@ inline void update_stopi() {
   uint64_t stopi_gather = (read_hip.val | read_sip.val) & (read_hie.val | read_sie.val) & (~(get_hideleg()));
   bool stopi_is_not_zero = stopi_gather != 0;
 
-  set_iprios_sort(stopi_gather, cpu.SIpriosSort, cpu.SIprios_rdata, IRQ_SEIP, (mtopei_t*)&cpu.fromaia.stopei);
+#ifdef CONFIG_SHARE
+  mtopei_t *s_topei = (mtopei_t*)&cpu.fromaia.stopei;
+#else
+  bool s_has_output = imsic_file_output(cpu.imsic_s);
+  uint64_t s_topei_val = s_has_output ? imsic_file_topei(cpu.imsic_s) : 0;
+  if (!s_has_output && (stopi_gather & MIP_SEIP)) {
+    // A software-injected SEI with no interrupt-controller source has
+    // priority number 256 (AIA 1.0 section 5.4.1).
+    s_topei_val = 256;
+  }
+  mtopei_t *s_topei = (mtopei_t*)&s_topei_val;
+  cpu.external_interrupt_select = s_topei_val != 0;
+#endif
+  set_iprios_sort(stopi_gather, cpu.SIpriosSort, cpu.SIprios_rdata, IRQ_SEIP, s_topei);
 
   uint8_t s_iid_idx = high_iprio(cpu.SIpriosSort, IRQ_SEIP);
   uint8_t s_iid_num = interrupt_default_prio[s_iid_idx];
@@ -1558,7 +1759,12 @@ inline void update_vstopi() {
   vsip_t read_vsip = (vsip_t)get_vsip();
   vsie_t read_vsie = (vsie_t)get_vsie();
 
-  bool candidate1 = read_vsip.seip && read_vsie.seie && (hstatus->vgein != 0) && (cpu.fromaia.vstopei != 0);
+#ifdef CONFIG_SHARE
+  uint64_t vstopei_val = cpu.fromaia.vstopei;
+#else
+  uint64_t vstopei_val = imsic_file_topei(imsic_guest_file());
+#endif
+  bool candidate1 = read_vsip.seip && read_vsie.seie && (hstatus->vgein != 0) && (vstopei_val != 0);
   bool candidate2 = read_vsip.seip && read_vsie.seie && (hstatus->vgein == 0) && (hvictl->iid == 9) && (hvictl->iprio != 0);
   bool candidate3 = read_vsip.seip && read_vsie.seie && !candidate1 && !candidate2;
   bool candidate4 = !hvictl->vti && (read_vsie.val & read_vsip.val & EXCLUDE_SEI_MASK);
@@ -1592,7 +1798,7 @@ inline void update_vstopi() {
 
   uint8_t hvictlDPR = hvictl->dpr ? 0xff : 0;
 
-  vstopei_t vstopei_tmp = (vstopei_t)cpu.fromaia.vstopei;
+  vstopei_t vstopei_tmp = (vstopei_t)vstopei_val;
   bool C1GreaterThan255 = vstopei_tmp.iprio > 0xff;
   bool C4IsZero = vs_prio_num == 0;
   bool C2C5IsZero = hvictl->iprio == 0;
@@ -1732,6 +1938,12 @@ inline void update_vstopi() {
 #ifdef CONFIG_RV_IMSIC
 bool iselect_is_major_ip(uint64_t iselect) {
   return (iselect > ISELECT_2F_MASK) && (iselect <= ISELECT_3F_MASK) && !(iselect & 0x1);
+}
+#endif
+
+#if defined(CONFIG_RV_SMCSRIND)
+static inline bool iselect_is_imsic_window(uint64_t iselect) {
+  return iselect > ISELECT_6F_MASK && iselect <= ISELECT_MAX_MASK;
 }
 #endif
 
@@ -1894,8 +2106,8 @@ static word_t csr_read(uint32_t csrid) {
       if (cpu.v) return cpu.old_vstopi;
       return cpu.old_stopi;
     case CSR_STOPEI:
-      if (cpu.v) return cpu.old_vstopei;
-      return cpu.old_stopei;
+      if (cpu.v) return imsic_read_topei(imsic_guest_file(), cpu.old_vstopei);
+      return imsic_read_topei(cpu.imsic_s, cpu.old_stopei);
 #endif // CONFIG_RV_IMSIC
 
 #ifdef CONFIG_RV_SMCSRIND
@@ -1903,8 +2115,15 @@ static word_t csr_read(uint32_t csrid) {
       IFDEF(CONFIG_RVH, if (cpu.v) return vsiselect->val);
       return siselect->val;
     case CSR_SIREG:
-    { // Don't care vsireg, and vsireg in all window is inaccessible/unimplemented.
-      if (cpu.v) { return 0; } // Don't care vsireg.
+    { // VS-mode sireg accesses the selected guest interrupt file.
+      if (cpu.v) {
+#ifdef CONFIG_RV_IMSIC
+        if (iselect_is_imsic_window(vsiselect->val)) {
+          return imsic_indirect_read(imsic_guest_file(), vsiselect->val);
+        }
+#endif // CONFIG_RV_IMSIC
+        return 0;
+      }
 #ifdef CONFIG_RV_SMCDELEG
       if (iselect_is_smcdeleg(siselect->val)) {
         return smcdeleg_read_sireg(siselect->val);
@@ -1913,6 +2132,9 @@ static word_t csr_read(uint32_t csrid) {
 #ifdef CONFIG_RV_IMSIC
       if (iselect_is_major_ip(siselect->val)) {
         return cpu.SIprios_rdata->iprios[(siselect->val - ISELECT_2F_MASK - 1) >> 1].val;
+      }
+      if (iselect_is_imsic_window(siselect->val)) {
+        return imsic_indirect_read(cpu.imsic_s, siselect->val);
       }
 #endif // CONFIG_RV_IMSIC
       return 0;
@@ -1974,10 +2196,15 @@ static word_t csr_read(uint32_t csrid) {
     case CSR_HCONTEXT: return mcontext->val & MCONTEXT_MASK;
 #endif // CONFIG_RV_SDTRIG
 
+#ifdef CONFIG_RV_IMSIC
+    case CSR_HGEIP: return get_hgeip();
+#else
     case CSR_HGEIP: return hgeip->val & HGEIP_MASK;
+#endif
 #ifdef CONFIG_RV_IMSIC
     case CSR_VSTOPI: return cpu.old_vstopi;
-    case CSR_VSTOPEI: return cpu.old_vstopei;
+    case CSR_VSTOPEI: return imsic_read_topei(imsic_guest_file(), cpu.old_vstopei);
+    case CSR_VSIREG: return imsic_indirect_read(imsic_guest_file(), vsiselect->val);
 #endif
 #endif // CONFIG_RVH
 
@@ -1990,12 +2217,15 @@ static word_t csr_read(uint32_t csrid) {
     case CSR_MVIP: return get_mvip();
 #ifdef CONFIG_RV_IMSIC
     case CSR_MTOPI: return cpu.old_mtopi;
-    case CSR_MTOPEI: return cpu.old_mtopei;
+    case CSR_MTOPEI: return imsic_read_topei(cpu.imsic_m, cpu.old_mtopei);
     case CSR_MIREG:
     {
       bool miselect_is_major_ip = iselect_is_major_ip(miselect->val);
       if (miselect_is_major_ip) {
         return cpu.MIprios_rdata->iprios[(miselect->val - ISELECT_2F_MASK - 1) >> 1].val;
+      }
+      if (iselect_is_imsic_window(miselect->val)) {
+        return imsic_indirect_read(cpu.imsic_m, miselect->val);
       }
       return 0;
     }
@@ -2375,13 +2605,31 @@ static void csr_write(uint32_t csrid, word_t src) {
 
 #ifdef CONFIG_RV_IMSIC
     case CSR_STOPI: return;
-    case CSR_STOPEI: return;
+    case CSR_STOPEI:
+    {
+      if (cpu.v) {
+        ImsicFile *file = imsic_guest_file();
+        uint64_t topei = imsic_read_topei(file, cpu.old_vstopei);
+        imsic_claim_topei(file, topei);
+      } else {
+        uint64_t topei = imsic_read_topei(cpu.imsic_s, cpu.old_stopei);
+        imsic_claim_topei(cpu.imsic_s, topei);
+      }
+      break;
+    }
 #endif // CONFIG_RV_IMSIC
 
 #ifdef CONFIG_RV_SMCSRIND
     case CSR_SIREG:
     {
-      if (cpu.v) { break; } // Don't care vsireg.
+      if (cpu.v) {
+#ifdef CONFIG_RV_IMSIC
+        if (iselect_is_imsic_window(vsiselect->val)) {
+          imsic_indirect_write(imsic_guest_file(), vsiselect->val, src);
+        }
+#endif // CONFIG_RV_IMSIC
+        break;
+      }
 #ifdef CONFIG_RV_SMCDELEG
       if (iselect_is_smcdeleg(siselect->val)) {
         if (siselect->val == SISELECT_SMCDELEG_START) {
@@ -2400,6 +2648,8 @@ static void csr_write(uint32_t csrid, word_t src) {
       if (iselect_is_major_ip(siselect->val)) {
         cpu.SIprios->iprios[(siselect->val - ISELECT_2F_MASK - 1) >> 1].val = src;
         update_siprios();
+      } else if (iselect_is_imsic_window(siselect->val)) {
+        imsic_indirect_write(cpu.imsic_s, siselect->val, src);
       }
 #endif // CONFIG_RV_IMSIC
       break;
@@ -2577,11 +2827,17 @@ static void csr_write(uint32_t csrid, word_t src) {
 
 #ifdef CONFIG_RV_IMSIC
     case CSR_VSTOPI: return;
-    case CSR_VSTOPEI: return;
+    case CSR_VSTOPEI:
+    {
+      ImsicFile *file = imsic_guest_file();
+      uint64_t topei = imsic_read_topei(file, cpu.old_vstopei);
+      imsic_claim_topei(file, topei);
+      break;
+    }
+    case CSR_VSIREG:
+      imsic_indirect_write(imsic_guest_file(), vsiselect->val, src);
+      break;
 #endif // CONFIG_RV_IMSIC
-#ifdef CONFIG_RV_SMCSRIND
-    case CSR_VSIREG: return;
-#endif // CONFIG_RV_SMCSRIND
 
 #endif // CONFIG_RVH
 
@@ -2975,12 +3231,19 @@ static void csr_write(uint32_t csrid, word_t src) {
 
 #ifdef CONFIG_RV_IMSIC
     case CSR_MTOPI: return;
-    case CSR_MTOPEI: return;
+    case CSR_MTOPEI:
+    {
+      uint64_t topei = imsic_read_topei(cpu.imsic_m, cpu.old_mtopei);
+      imsic_claim_topei(cpu.imsic_m, topei);
+      break;
+    }
     case CSR_MIREG:
     {
       if (iselect_is_major_ip(miselect->val)) {
         cpu.MIprios->iprios[(miselect->val - ISELECT_2F_MASK - 1) >> 1].val = src;
         update_miprios();
+      } else if (iselect_is_imsic_window(miselect->val)) {
+        imsic_indirect_write(cpu.imsic_m, miselect->val, src);
       }
       break;
     }
@@ -3029,7 +3292,13 @@ static void csr_write(uint32_t csrid, word_t src) {
   if (is_write(mmpt)) { mmu_tlb_flush(0); } // when mmpt is changed, flush tlb.
 #endif
   if (is_write(mstatus) || is_write(sstatus) || is_write(satp) ||
-      is_write(mie) || is_write(sie) || is_write(mip) || is_write(sip)) {
+      is_write(mie) || is_write(sie) || is_write(mip) || is_write(sip)
+#ifdef CONFIG_RV_IMSIC
+      || is_write(mireg) || is_write(sireg) || is_write(vsireg) ||
+      is_write(mtopei) || is_write(stopei) || is_write(vstopei) ||
+      is_write(hgeie)
+#endif
+      ) {
     set_sys_state_flag(SYS_STATE_UPDATE);
   }
 
@@ -3038,7 +3307,8 @@ static void csr_write(uint32_t csrid, word_t src) {
       is_write(mstatus) || is_write(sstatus) || is_write(vsstatus) || is_write(hstatus) || is_write(hvictl) ||
       is_write(mip) || is_write(mvip) || is_write(hvip) || is_write(hip) || is_write(sip) || is_write(vsip) ||
       is_write(mie) || is_write(mvien) || is_write(hvien) || is_write(hie) || is_write(sie) || is_write(vsie) ||
-      is_write(mireg) || is_write(sireg)) {
+      is_write(mireg) || is_write(sireg) || is_write(vsireg) ||
+      is_write(mtopei) || is_write(stopei) || is_write(vstopei) || is_write(hgeie)) {
     update_mtopi();
     update_stopi();
     update_vstopi();
@@ -3330,10 +3600,6 @@ static inline bool matrix_permit_check(const word_t *dest_access) {
 #if defined CONFIG_RV_SMCSRIND
 static inline bool iselect_is_aia_window(uint64_t iselect) {
   return iselect > ISELECT_2F_MASK && iselect <= ISELECT_3F_MASK;
-}
-
-static inline bool iselect_is_imsic_window(uint64_t iselect) {
-  return iselect > ISELECT_6F_MASK && iselect <= ISELECT_MAX_MASK;
 }
 
 static inline uint64_t csrind_effective_sireg_select() {

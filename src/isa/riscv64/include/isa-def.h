@@ -92,6 +92,7 @@ struct MemEventQueryResult {
 typedef struct TriggerModule TriggerModule;
 typedef struct IpriosModule IpriosModule;
 typedef struct IpriosSort IpriosSort;
+typedef struct ImsicFile ImsicFile;
 
 typedef struct {
   /*** Below will be synced by regcpy when run difftest, DO NOT TOUCH ***/
@@ -253,6 +254,11 @@ typedef struct {
   IpriosSort*    MIpriosSort;
   IpriosSort*    SIpriosSort;
   IpriosSort*   VSIpriosSort;
+  ImsicFile*     imsic_m;
+  ImsicFile*     imsic_s;
+#ifdef CONFIG_RVH
+  ImsicFile*     imsic_guest;
+#endif
   bool external_interrupt_select;
   uint64_t old_mtopei;
   uint64_t old_stopei;

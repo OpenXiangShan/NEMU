@@ -34,6 +34,16 @@ typedef struct {
   uint8_t hviprios[24];
 } Hviprios;
 
+// Minimal interrupt-file state for the IMSIC indirect registers.
+// NEMU implements interrupt identities 1..63 (identity 0 is read-only zero).
+#define IMSIC_MAX_ID 63
+typedef struct ImsicFile {
+  uint64_t eidelivery;
+  uint64_t eithreshold;
+  uint64_t eip;
+  uint64_t eie;
+} ImsicFile;
+
 void set_iprios_sort(uint64_t topi_gather, IpriosSort* iprios_sort, IpriosModule* iprios, uint8_t xei, mtopei_t* xtopei);
 void set_viprios_sort(uint64_t topi_gather);
 uint8_t high_iprio(IpriosSort* ipriosSort, uint8_t xei);
