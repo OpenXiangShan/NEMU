@@ -85,17 +85,17 @@ void handle_irq_hviprio(uint8_t irq, uint64_t topi, uint8_t priority) {
 }
 
 word_t get_hviprio2(uint8_t idx) {
-  return (hviprio2->val >> 8 * idx) & 0xf;
+  return (hviprio2->val >> 8 * idx) & 0xff;
 }
 
-void set_hviprios(Hviprios hprios) {
-  hprios.hviprios[1] = hviprio1->ssi;
-  hprios.hviprios[5] = hviprio1->sti;
-  hprios.hviprios[13] = hviprio1->coi;
-  hprios.hviprios[14] = hviprio1->intr14;
-  hprios.hviprios[15] = hviprio1->intr15;
+void set_hviprios(Hviprios* hprios) {
+  hprios->hviprios[1] = hviprio1->ssi;
+  hprios->hviprios[5] = hviprio1->sti;
+  hprios->hviprios[13] = hviprio1->coi;
+  hprios->hviprios[14] = hviprio1->intr14;
+  hprios->hviprios[15] = hviprio1->intr15;
   for (int i = 0; i < 8; i++) {
-    hprios.hviprios[i+16] = get_hviprio2(i);
+    hprios->hviprios[i+16] = get_hviprio2(i);
   }
 }
 
@@ -114,7 +114,7 @@ void set_viprios_sort(uint64_t topi_gather) {
     hviprios.hviprios[i] = 0;
   }
   
-  set_hviprios(hviprios);
+  set_hviprios(&hviprios);
   for (int i = 0; i < 24; i++) {
     handle_irq_hviprio(i, topi_gather, hviprios.hviprios[i]);
   }
