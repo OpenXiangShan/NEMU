@@ -382,6 +382,13 @@ config TDATA1_ETRIGGER
   depends on RV_SDTRIG
   default n
 
+config TDATA1_DISABLE
+  bool "TDATA1 Report disabled Type (type 15) in tinfo"
+  depends on RV_SDTRIG
+  default n
+  help
+    Set bit 15 (disabled) in tinfo.info to advertise tdata1 type 15 support.
+
 config TRIGGER_NUM
   int "Number of supported triggers"
   depends on RV_SDTRIG
