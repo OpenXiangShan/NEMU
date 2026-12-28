@@ -59,9 +59,20 @@ void set_iprios_sort(uint64_t topi_gather, IpriosSort* iprios_sort, IpriosModule
     if (intr_enable(topi_gather, i)) {
       iprios_sort->ipriosEnable[i].enable = true;
       if (interrupt_default_prio[i] == xei) {
-        iprios_sort->ipriosEnable[i].isZero = !cpu.external_interrupt_select;
-        iprios_sort->ipriosEnable[i].greaterThan255 = xtopei->iprio > 255;
-        iprios_sort->ipriosEnable[i].priority = xtopei->iprio & 0xff;
+        bool has_external_irq = xei == IRQ_SEIP
+          ? cpu.non_reg_interrupt_pending.from_aia_seip
+          : cpu.non_reg_interrupt_pending.from_aia_meip;
+        if (xei == IRQ_SEIP && !has_external_irq) {
+          // An SEI injected from M-level without an external interrupt controller
+          // has priority number 256 (AIA 1.0 section 5.4.1).
+          iprios_sort->ipriosEnable[i].isZero = false;
+          iprios_sort->ipriosEnable[i].greaterThan255 = true;
+          iprios_sort->ipriosEnable[i].priority = 0;
+        } else {
+          iprios_sort->ipriosEnable[i].isZero = !has_external_irq;
+          iprios_sort->ipriosEnable[i].greaterThan255 = xtopei->iprio > 255;
+          iprios_sort->ipriosEnable[i].priority = xtopei->iprio & 0xff;
+        }
       } else {
         iprios_sort->ipriosEnable[i].isZero = ((iprios->iprios[interrupt_default_prio[i]/8].val >> (8 * (interrupt_default_prio[i]%8))) & 0xff) == 0;
         iprios_sort->ipriosEnable[i].greaterThan255 = false;

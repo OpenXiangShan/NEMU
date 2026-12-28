@@ -1891,8 +1891,13 @@ static word_t csr_read(uint32_t csrid) {
 
 #ifdef CONFIG_RV_IMSIC
     case CSR_STOPI:
+#ifdef CONFIG_SHARE
       if (cpu.v) return cpu.old_vstopi;
       return cpu.old_stopi;
+#else
+      if (cpu.v) return vstopi->val;
+      return stopi->val;
+#endif // CONFIG_SHARE
     case CSR_STOPEI:
       if (cpu.v) return cpu.old_vstopei;
       return cpu.old_stopei;
@@ -1976,7 +1981,11 @@ static word_t csr_read(uint32_t csrid) {
 
     case CSR_HGEIP: return hgeip->val & HGEIP_MASK;
 #ifdef CONFIG_RV_IMSIC
+#ifdef CONFIG_SHARE
     case CSR_VSTOPI: return cpu.old_vstopi;
+#else
+    case CSR_VSTOPI: return vstopi->val;
+#endif // CONFIG_SHARE
     case CSR_VSTOPEI: return cpu.old_vstopei;
 #endif
 #endif // CONFIG_RVH
@@ -1989,7 +1998,11 @@ static word_t csr_read(uint32_t csrid) {
     case CSR_MVIEN: return mvien->val & MVIEN_MASK;
     case CSR_MVIP: return get_mvip();
 #ifdef CONFIG_RV_IMSIC
+#ifdef CONFIG_SHARE
     case CSR_MTOPI: return cpu.old_mtopi;
+#else
+    case CSR_MTOPI: return mtopi->val;
+#endif // CONFIG_SHARE
     case CSR_MTOPEI: return cpu.old_mtopei;
     case CSR_MIREG:
     {
@@ -4010,7 +4023,7 @@ void riscv64_priv_wfi() {
 #ifdef CONFIG_HAS_CLINT
   void update_riscv_timer();
   update_riscv_timer();
-  if (isa_query_intr() == INTR_EMPTY) {
+  if (!isa_query_intr_pending()) {
     void timer_wait_for_interrupt();
     timer_wait_for_interrupt();
   }

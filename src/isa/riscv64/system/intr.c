@@ -153,13 +153,10 @@ word_t raise_intr(word_t NO, vaddr_t epc) {
   bool isNMI = MUXDEF(CONFIG_RV_SMRNMI, cpu.hasNMI && (NO & INTR_BIT), false);
   bool delegS = intr_deleg_S(NO);
   bool delegM = !delegS && !isNMI;
-  bool s_EX_DT = MUXDEF(CONFIG_RV_SSDBLTRP,
-    delegS && (sstatus_read(false, true) & SSTATUS_SDT) != 0, false);
-  bool m_EX_DT = MUXDEF(CONFIG_RV_SMDBLTRP, delegM && mstatus->mdt, false);
   word_t trap_pc = 0;
 #ifdef CONFIG_RVH
 #ifdef CONFIG_RV_IMSIC
-  bool virtualInterruptIsHvictlInject = (NO & INTR_BIT) && cpu.virtualInterruptIsHvictlInject;
+  bool virtualInterruptIsHvictlInject = (NO & INTR_BIT) && !isNMI && cpu.virtualInterruptIsHvictlInject;
   cpu.virtualInterruptIsHvictlInject = 0;
 #endif
   extern bool hld_st;
@@ -169,19 +166,21 @@ word_t raise_intr(word_t NO, vaddr_t epc) {
   delegM = !delegS && !delegVS && !isNMI;
   delegS &= !delegVS;
 #ifdef CONFIG_RV_IMSIC
-  if (NO & INTR_BIT) {
+  if ((NO & INTR_BIT) && !isNMI) {
     delegS  = cpu.interrupt_delegate.interrupt_to_hs;
     delegVS = cpu.interrupt_delegate.interrupt_to_vs;
-    if (virtualInterruptIsHvictlInject && !isNMI) {
+    if (virtualInterruptIsHvictlInject) {
       delegVS = true;
       delegS  = false;
     }
     delegM = !delegS && !delegVS && !isNMI;
   }
 #endif
+  bool s_EX_DT = MUXDEF(CONFIG_RV_SSDBLTRP,
+    delegS && (sstatus_read(false, true) & SSTATUS_SDT) != 0, false);
+  bool m_EX_DT = MUXDEF(CONFIG_RV_SMDBLTRP, delegM && mstatus->mdt, false);
   bool vs_EX_DT = MUXDEF(CONFIG_RV_SSDBLTRP,
     delegVS && vsstatus->sdt && menvcfg->dte && henvcfg->dte, false);
-  m_EX_DT = MUXDEF(CONFIG_RV_SMDBLTRP, delegM && mstatus->mdt, false);
   if (delegVS && !vs_EX_DT) {
 #ifdef CONFIG_RV_IMSIC
     word_t vs_guest_no = NO & (~INTR_BIT);
@@ -250,6 +249,9 @@ word_t raise_intr(word_t NO, vaddr_t epc) {
     }
     cpu.v = 0;
 #else
+  bool s_EX_DT = MUXDEF(CONFIG_RV_SSDBLTRP,
+    delegS && (sstatus_read(false, true) & SSTATUS_SDT) != 0, false);
+  bool m_EX_DT = MUXDEF(CONFIG_RV_SMDBLTRP, delegM && mstatus->mdt, false);
   bool vs_EX_DT = false;
   if (delegS && !s_EX_DT) {
     IFDEF(CONFIG_RV_SDTRIG, trap_action = check_triggers_trap(cpu.TM, NO));
@@ -378,9 +380,11 @@ word_t raise_intr(word_t NO, vaddr_t epc) {
         IFDEF(CONFIG_RVH, mtval2->val = 0);
         IFDEF(CONFIG_RVH, mtinst->val = 0);
     }
+#ifdef CONFIG_RV_SMDBLTRP
+    mstatus->mdt = 1;
+#endif // CONFIG_RV_SMDBLTRP
 #ifdef CONFIG_RV_SSDBLTRP
     bool hasEX_DT = vs_EX_DT || s_EX_DT;
-    mstatus->mdt = 1;
     mcause->val = (hasEX_DT ? EX_DT : mcause->val);
     mtval2->val = (hasEX_DT ? NO : mtval2->val);
 #endif //CONFIG_RV_SSDBLTRP
@@ -424,20 +428,60 @@ word_t raise_intr(word_t NO, vaddr_t epc) {
   return trap_pc;
 }
 
-word_t isa_query_intr() {
-  word_t enabled_intr = mie->val;
 #ifdef CONFIG_RV_IMSIC
-#if defined(CONFIG_CLINT_LOCAL_TIMER_INTERRUPT) && !defined(CONFIG_SHARE)
+static inline void refresh_aia_topi() {
+#ifdef CONFIG_CLINT_LOCAL_TIMER_INTERRUPT
   // A local timer can become pending without a CSR write or DUT AIA event.
-  // Refresh TOPI before its zero fast path so standalone Linux sees it.
   update_mtopi();
   update_stopi();
   update_vstopi();
 #endif
-  bool pending = (mtopi->val != 0) || (stopi->val != 0) || (vstopi->val != 0);
+}
+#endif // CONFIG_RV_IMSIC
+
+bool isa_query_intr_pending() {
+#ifdef CONFIG_RV_IMSIC
+  refresh_aia_topi();
+  return mtopi->val || stopi->val || vstopi->val;
+#else
+  return (mie->val & get_mip()) != 0;
+#endif // CONFIG_RV_IMSIC
+}
+
+word_t isa_query_intr() {
+#ifdef CONFIG_RV_IMSIC
+  refresh_aia_topi();
 #endif
-  if (MUXDEF(CONFIG_RV_IMSIC, !pending, !enabled_intr) ||
-      MUXDEF(CONFIG_RV_SMRNMI, !mnstatus->nmie, false)) return INTR_EMPTY;
+  if (MUXDEF(CONFIG_RV_SMRNMI, !mnstatus->nmie, false)) return INTR_EMPTY;
+#ifdef CONFIG_RV_IMSIC
+  // TOPI already arbitrates within each target level. Select the highest
+  // eligible level first, including virtual interrupts absent from mie & mip.
+  word_t irq;
+  struct InterruptDelegate target = {0};
+  bool inject = false;
+  if (mtopi->val && (cpu.mode < MODE_M || mstatus->mie)) {
+    irq = mtopi->iid;
+  } else if (stopi->val && (cpu.v || cpu.mode < MODE_S || (cpu.mode == MODE_S && mstatus->sie))) {
+    target.interrupt_to_hs = true;
+    irq = stopi->iid;
+  } else if (vstopi->val && cpu.v && (cpu.mode < MODE_S || (cpu.mode == MODE_S && vsstatus->sie))) {
+    target.interrupt_to_vs = true;
+    irq = vstopi->iid;
+    // VSTOPI uses guest IDs. raise_intr expects host IDs for delegated
+    // SSIP/STIP/SEIP, but takes hvictl-injected IDs verbatim.
+    inject = hvictl->vti && irq != IRQ_SEIP;
+    if (!inject && (irq == IRQ_SSIP || irq == IRQ_STIP || irq == IRQ_SEIP)) {
+      irq++;
+    }
+  } else {
+    return INTR_EMPTY;
+  }
+  cpu.interrupt_delegate = target;
+  cpu.virtualInterruptIsHvictlInject = inject;
+  return INTR_BIT | irq;
+#else
+  word_t enabled_intr = mie->val;
+  if (!enabled_intr) return INTR_EMPTY;
   if (cpu.mode == MODE_M && !mstatus->mie && MUXDEF(CONFIG_RVH, !cpu.v, true)) return INTR_EMPTY;
 
   word_t intr_vec = enabled_intr & get_mip();
@@ -486,16 +530,9 @@ word_t isa_query_intr() {
   for (int i = 0; i < ARRLEN(priority); i++) {
     int irq = priority[i];
     if (intr_vec & (1ULL << irq)) {
-      word_t cause = irq | INTR_BIT;
-#ifdef CONFIG_RV_IMSIC
-      // Standalone interrupt polling must publish the same delegation hints
-      // that the DUT supplies through the difftest interrupt interface.
-      cpu.interrupt_delegate.interrupt_to_vs = intr_deleg_VS(cause);
-      cpu.interrupt_delegate.interrupt_to_hs = intr_deleg_S(cause) &&
-        !cpu.interrupt_delegate.interrupt_to_vs;
-#endif
-      return cause;
+      return irq | INTR_BIT;
     }
   }
   return INTR_EMPTY;
+#endif // CONFIG_RV_IMSIC
 }
