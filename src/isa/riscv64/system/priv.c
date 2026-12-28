@@ -1969,6 +1969,10 @@ static word_t csr_read(uint32_t csrid) {
 
     case CSR_HIP: return get_hip();
     case CSR_HVIP: return hvip->val & HVIP_MASK;
+#ifdef CONFIG_RV_IMSIC
+    case CSR_HVICTL: return hvictl->val & HVICTL_MASK;
+    case CSR_HVIPRIO1: return hviprio1->val & HVIPRIO1_MASK;
+#endif // CONFIG_RV_IMSIC
 
 #ifdef CONFIG_RV_SDTRIG
     case CSR_HCONTEXT: return mcontext->val & MCONTEXT_MASK;
@@ -2565,6 +2569,10 @@ static void csr_write(uint32_t csrid, word_t src) {
 
     case CSR_HIP: hvip->val = mask_bitset(hvip->val, HIP_WMASK & (mideleg->val | MIDELEG_FORCED_MASK), src); break;
     case CSR_HVIP: hvip->val = mask_bitset(hvip->val, HVIP_MASK, src); break;
+#ifdef CONFIG_RV_IMSIC
+    case CSR_HVICTL: hvictl->val = mask_bitset(hvictl->val, HVICTL_MASK, src); break;
+    case CSR_HVIPRIO1: hviprio1->val = mask_bitset(hviprio1->val, HVIPRIO1_MASK, src); break;
+#endif // CONFIG_RV_IMSIC
 
 #ifdef CONFIG_RV_SDTRIG
     case CSR_HCONTEXT:
