@@ -3042,7 +3042,14 @@ static void csr_write(uint32_t csrid, word_t src) {
   if (is_write(mmpt)) { mmu_tlb_flush(0); } // when mmpt is changed, flush tlb.
 #endif
   if (is_write(mstatus) || is_write(sstatus) || is_write(satp) ||
-      is_write(mie) || is_write(sie) || is_write(mip) || is_write(sip)) {
+      is_write(mie) || is_write(sie) || is_write(mip) || is_write(sip)
+#ifdef CONFIG_RV_IMSIC
+      || is_write(mideleg) || is_write(hideleg) || is_write(vsstatus) || is_write(hstatus) ||
+      is_write(hvictl) || is_write(mvip) || is_write(hvip) || is_write(hip) || is_write(vsip) ||
+      is_write(mvien) || is_write(hvien) || is_write(hie) || is_write(vsie) ||
+      is_write(mireg) || is_write(sireg) || is_write(hviprio1) || is_write(hviprio2)
+#endif
+      ) {
     set_sys_state_flag(SYS_STATE_UPDATE);
   }
 

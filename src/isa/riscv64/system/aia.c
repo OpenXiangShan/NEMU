@@ -62,7 +62,10 @@ void set_iprios_sort(uint64_t topi_gather, IpriosSort* iprios_sort, IpriosModule
         bool has_external_irq = xei == IRQ_SEIP
           ? cpu.non_reg_interrupt_pending.from_aia_seip
           : cpu.non_reg_interrupt_pending.from_aia_meip;
-        if (xei == IRQ_SEIP && !has_external_irq) {
+        bool injected_seip = mvip->seip && (mideleg->sei != mvien->seie);
+        bool external_seip = cpu.non_reg_interrupt_pending.from_aia_seip ||
+                             cpu.non_reg_interrupt_pending.platform_irp_seip;
+        if (xei == IRQ_SEIP && injected_seip && !external_seip) {
           // An SEI injected from M-level without an external interrupt controller
           // has priority number 256 (AIA 1.0 section 5.4.1).
           iprios_sort->ipriosEnable[i].isZero = false;
