@@ -1506,6 +1506,9 @@ inline void update_mtopi() {
       mtopi->iprio = 255;
     } else if (m_prio_is_zero && m_iid_default_prio_high_MEI) {
       mtopi->iprio = 0;
+    } else if (m_prio_is_zero) {
+      // MEI with default priority ranks like explicit priority 1.
+      mtopi->iprio = 1;
     } else if ((m_prio_num >= 1) && (m_prio_num <= 255)) {
       mtopi->iprio = m_prio_num;
     }
@@ -1544,6 +1547,9 @@ inline void update_stopi() {
       stopi->iprio = 255;
     } else if (s_prio_is_zero && s_iid_default_prio_high_SEI) {
       stopi->iprio = 0;
+    } else if (s_prio_is_zero) {
+      // SEI with default priority ranks like explicit priority 1.
+      stopi->iprio = 1;
     } else if ((s_prio_num >= 1) && (s_prio_num <= 255)) {
       stopi->iprio = s_prio_num;
     }
