@@ -36,7 +36,13 @@
 #include "mcompute_impl.h"
 
 def_EHelper(minit) {
-  mstatus->ms = 1;
+  require_matrix();
+  mstatus->ms = EXT_CONTEXT_INITIAL;
+#ifdef CONFIG_RVH
+  if (cpu.v) {
+    vsstatus->ms = EXT_CONTEXT_INITIAL;
+  }
+#endif
   IFDEF(CONFIG_SHARE, csr_difftest_mark_dirty());
 }
 
@@ -161,7 +167,6 @@ def_EHelper(macquire) {
 #ifdef CONFIG_AME_MEM_ACCESS_CHECK
   mstore_queue_update_acquire(sync_idx, reg_l(s->src1.reg));
 #endif // CONFIG_AME_MEM_ACCESS_CHECK
-  mp_set_dirty();
 }
 
 def_EHelper(mfence)  {

@@ -230,6 +230,7 @@ def_EHelper(mmacc) {
 }
 
 def_EHelper(mzero) {
+  require_matrix();
   mp_set_dirty();
 #ifndef CONFIG_SHARE_REF
   if (s->dest.reg >= 4) {

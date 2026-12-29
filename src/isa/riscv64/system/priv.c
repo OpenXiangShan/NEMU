@@ -81,6 +81,18 @@ mseccfg_t* const mseccfg = (mseccfg_t *)&csr_array[0x747];
 static bool csr_exist[4096] = {};
 void init_csr() {
   MAP(CSRS, CSRS_EXIST)
+  #ifdef CONFIG_RV_AME
+  tlenb->val = TLEN / 8;
+  trlenb->val = TRLEN / 8;
+  alenb->val = ALEN / 8;
+  mnsync->val = MSYNC;
+  #ifdef CONFIG_MODE_USER
+  // User emulation starts after the OS would have enabled matrix state.
+  mstatus->ms = EXT_CONTEXT_INITIAL;
+  IFDEF(CONFIG_RV_SMSTATEEN, mstateen0->c = 1);
+  IFDEF(CONFIG_RV_SMSTATEEN, sstateen0->c = 1);
+  #endif
+  #endif
   #ifdef CONFIG_RVH
   cpu.v = 0;
   #endif
@@ -3637,7 +3649,7 @@ static inline void csr_permit_check(uint32_t addr, bool is_write) {
   //check vec
   IFDEF(CONFIG_RVV, has_vi |= vec_permit_check(dest_access));
   //check matrix
-  // IFDEF(CONFIG_RV_AME, has_vi |= matrix_permit_check(dest_access));
+  IFDEF(CONFIG_RV_AME, has_vi |= matrix_permit_check(dest_access));
 
 #ifdef CONFIG_RV_SMCDELEG
   if (addr == CSR_SCOUNTINHIBIT && !menvcfg->cde) {

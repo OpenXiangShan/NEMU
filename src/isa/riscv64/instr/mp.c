@@ -21,9 +21,6 @@
 #include <cpu/difftest.h>
 
 bool mp_enable() {
-#ifdef CONFIG_MODE_USER
-  return true;
-#else // !CONFIG_MODE_USER
   if (mstatus->ms == 0) {
     return false;
   }
@@ -33,16 +30,15 @@ bool mp_enable() {
   }
 #endif // CONFIG_RVH
   return true;
-#endif // CONFIG_MODE_USER
 }
 
 void mp_set_dirty() {
-//   mstatus->ms = EXT_CONTEXT_DIRTY;
-// #ifdef CONFIG_RVH
-//   if (cpu.v == 1) {
-//     vsstatus->ms = EXT_CONTEXT_DIRTY;
-//   }
-// #endif //CONFIG_RVH
+  mstatus->ms = EXT_CONTEXT_DIRTY;
+#ifdef CONFIG_RVH
+  if (cpu.v == 1) {
+    vsstatus->ms = EXT_CONTEXT_DIRTY;
+  }
+#endif //CONFIG_RVH
   IFDEF(CONFIG_SHARE, csr_difftest_mark_dirty());
 }
 #endif // CONFIG_RV_AME

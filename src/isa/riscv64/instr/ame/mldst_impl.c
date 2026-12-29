@@ -121,11 +121,10 @@ void exec_mld(Decode *s, uint64_t base_addr, uint64_t row_byte_stride,
     td, is_trans, base_addr, row_byte_stride, row, column, msew, m_name);
 #endif
 
-  mp_set_dirty();
-
   rtl_lmm(s, &base_addr, &row_byte_stride,
     row, column, msew, is_trans,
     MMU_TRANSLATE, m_name, td);
+  mp_set_dirty();
 #ifdef CONFIG_AME_TILEREG_UB_CHECK
   // UB tracks register-row bytes; transpose only changes memory row order.
   ame_matrix_region_mark_write(td, row,
@@ -161,6 +160,7 @@ static void mld_whole(Decode *s, char m_name);
 static void mst_whole(Decode *s, char m_name);
 
 void mld(Decode *s, bool is_trans, char m_name) {
+  require_matrix();
   uint64_t td = s->dest.reg;
 
   // Matrix load/store instructions encode an operand class (A/B/C) that
@@ -203,6 +203,7 @@ void mld(Decode *s, bool is_trans, char m_name) {
 }
 
 void mst(Decode *s, bool is_trans, char m_name) {
+  require_matrix();
   uint64_t ts3 = s->dest.reg;
 
   // Mirror of mld(): enforce the A/B/C register class on stores.
@@ -263,6 +264,7 @@ static void mst_whole(Decode *s, char m_name) {
 }
 
 void scale_ldst(Decode *s, bool is_b, bool transpose, bool store) {
+  require_matrix();
   unsigned reg = s->dest.reg;
   if (reg >= 4) longjmp_exception(EX_II);
   uint64_t stride = reg_l(s->src2.reg);

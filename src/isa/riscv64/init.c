@@ -195,10 +195,6 @@ void init_isa() {
 
 #ifdef CONFIG_RV_AME
   // matrix
-  tlenb->val = TLEN / 8;
-  trlenb->val = TRLEN / 8;
-  alenb->val = ALEN / 8;
-  mnsync->val = MSYNC;
   mtilem->val = 0;
   mtilek->val = 0;
   mtilen->val = 0;
