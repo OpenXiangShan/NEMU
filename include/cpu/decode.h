@@ -34,7 +34,9 @@ typedef struct {
   IFDEF(CONFIG_ISA_x86, uint8_t type);
   IFDEF(CONFIG_ISA_x86, uint8_t reg);
   IFDEF(CONFIG_RVV, rtlreg_t val);
-  IFDEF(CONFIG_RVV, uint8_t reg);
+#if defined(CONFIG_RVV) || defined(CONFIG_RV_AME)
+  uint8_t reg;
+#endif
   IFDEF(CONFIG_DEBUG, char str[OP_STR_SIZE]);
 } Operand;
 
