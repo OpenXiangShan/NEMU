@@ -106,7 +106,7 @@ bool mstore_queue_check_addr_conflict(uint64_t addr, int len) {
     uint32_t row_mem = mstore.transpose ? mstore.column : mstore.row;
     uint32_t column_mem = mstore.transpose ? mstore.row : mstore.column;
 
-    if (mstore.msew == MSEW_FP4 || mstore.msew == MSEW_SCALE) {
+    if (mstore.msew == MSEW_PACKED4 || mstore.msew == MSEW_SCALE) {
       if (row_mem == 0 || column_mem == 0) {
         continue;
       }

@@ -19,7 +19,6 @@
 #ifdef CONFIG_RV_AME
 
 #include "mcompute_impl.h"
-#include <ame/raw-fp4.h>
 #include <cpu/cpu.h>
 #include <fenv.h>
 #include <float.h>
@@ -106,7 +105,7 @@ void require_matrix() {
 #ifndef CONFIG_SHARE_REF
 rtlreg_t mma_int_operand(int reg, uint64_t row, uint64_t k, bool packed, bool is_signed) {
   if (packed) {
-    int value = raw_fp4_get_nibble(mtreg_l8(reg, row, k / 2), k);
+    int value = get_packed_nibble(mtreg_l8(reg, row, k / 2), k);
     return is_signed && value >= 8 ? value - 16 : value;
   }
   rtlreg_t value;
