@@ -65,7 +65,8 @@ def_EHelper(mmacc) {
     longjmp_exception(EX_II);
   }
   bool scaled = scale_group_size(s1mcfg) != 0;
-  if (scaled && (ISDEF(CONFIG_FPU_NONE) || mfrm->val > FPCALL_RM_RMM)) {
+  if ((scaled && ISDEF(CONFIG_FPU_NONE)) ||
+      (mmacc_type == MMACC_TYPE_FLOAT && mfrm->val > FPCALL_RM_RMM)) {
     longjmp_exception(EX_II);
   }
   mp_set_dirty();
