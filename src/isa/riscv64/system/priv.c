@@ -3011,7 +3011,7 @@ static void csr_write(uint32_t csrid, word_t src) {
 #endif // CONFIG_RV_AME
 
 #ifdef CONFIG_RVH
-  if (is_write(mstatus) || is_write(satp) || is_write(vsatp)
+  if (is_write(mstatus) || is_write(sstatus) || is_write(satp) || is_write(vsatp)
       || is_write(hgatp) || is_write(senvcfg) || is_write(menvcfg)
       || is_write(mseccfg)
       || MUXDEF(CONFIG_RV_SMRNMI, is_write(mnstatus), false)) { update_mmu_state(); }
