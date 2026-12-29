@@ -500,6 +500,7 @@ static inline word_t* csr_decode(uint32_t addr) {
 #define MENVCFG_RMASK_LPE     MUXDEF(CONFIG_RV_CFI, (0x1UL << 2), 0)
 #define MENVCFG_RMASK_SSE     MUXDEF(CONFIG_RV_CFI, (0x1UL << 3), 0)
 #define MENVCFG_RMASK_PMM     MENVCFG_PMM
+#define MENVCFG_RMASK_FIOM    MENVCFG_FIOM
 #define MENVCFG_RMASK (   \
   MENVCFG_RMASK_STCE    | \
   MENVCFG_RMASK_PBMTE   | \
@@ -510,7 +511,8 @@ static inline word_t* csr_decode(uint32_t addr) {
   MENVCFG_RMASK_CBIE    | \
   MENVCFG_RMASK_LPE     | \
   MENVCFG_RMASK_SSE     | \
-  MENVCFG_RMASK_PMM       \
+  MENVCFG_RMASK_PMM     | \
+  MENVCFG_RMASK_FIOM      \
 )
 
 #define MENVCFG_WMASK_STCE    MUXDEF(CONFIG_RV_SSTC, MENVCFG_RMASK_STCE, 0)
@@ -523,6 +525,7 @@ static inline word_t* csr_decode(uint32_t addr) {
 #define MENVCFG_WMASK_LPE     MENVCFG_RMASK_LPE
 #define MENVCFG_WMASK_SSE     MENVCFG_RMASK_SSE
 #define MENVCFG_WMASK_PMM     MUXDEF(CONFIG_RV_SMNPM, MENVCFG_RMASK_PMM, 0)
+#define MENVCFG_WMASK_FIOM    MENVCFG_RMASK_FIOM
 #define MENVCFG_WMASK (    \
   MENVCFG_WMASK_STCE     | \
   MENVCFG_WMASK_PBMTE    | \
@@ -533,7 +536,8 @@ static inline word_t* csr_decode(uint32_t addr) {
   MENVCFG_WMASK_CBIE     | \
   MENVCFG_WMASK_LPE      | \
   MENVCFG_WMASK_SSE      | \
-  MENVCFG_WMASK_PMM        \
+  MENVCFG_WMASK_PMM      | \
+  MENVCFG_WMASK_FIOM       \
 )
 
 #define SENVCFG_WMASK_SSE     MENVCFG_WMASK_SSE
@@ -544,7 +548,8 @@ static inline word_t* csr_decode(uint32_t addr) {
   MENVCFG_WMASK_CBIE     | \
   MENVCFG_WMASK_LPE      | \
   SENVCFG_WMASK_SSE      | \
-  SENVCFG_WMASK_PMM        \
+  SENVCFG_WMASK_PMM      | \
+  MENVCFG_WMASK_FIOM       \
 )
 
 #define HENVCFG_WMASK_SSE     MENVCFG_WMASK_SSE
@@ -558,7 +563,8 @@ static inline word_t* csr_decode(uint32_t addr) {
   MENVCFG_WMASK_CBIE     | \
   MENVCFG_WMASK_LPE      | \
   HENVCFG_WMASK_SSE      | \
-  HENVCFG_WMASK_PMM        \
+  HENVCFG_WMASK_PMM      | \
+  MENVCFG_WMASK_FIOM       \
 )
 
 #define MSECCFG_WMASK_PMM     MUXDEF(CONFIG_RV_SMMPM, MSECCFG_PMM, 0)
