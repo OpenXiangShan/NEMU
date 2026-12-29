@@ -26,8 +26,6 @@
 
 uint32_t scaled_mmacc(int dest, int a, int b, unsigned m, unsigned n, unsigned k,
                       mcfg_t cfg, unsigned rm);
-rtlreg_t mma_int_operand(int reg, uint64_t row, uint64_t k, bool packed, bool is_signed);
-bool is_signed_int_mtype(uint64_t type_code);
 uint8_t get_mma_op_amuctrl(uint64_t type_code);
 
 typedef enum {
@@ -60,6 +58,14 @@ int_mmacc_type_t get_int_mmacc_type(
 float_mmacc_type_t get_float_mmacc_type(
   uint64_t d_type, uint64_t s1_type, uint64_t s2_type
 );
+
+void scalar_int_mmacc(int td, int ts1, int ts2,
+                      uint64_t tile_m, uint64_t tile_n, uint64_t tile_k,
+                      mcfg_t s1mcfg, mcfg_t s2mcfg, uint8_t dsize);
+
+void scalar_float_mmacc(int td, int ts1, int ts2,
+                        uint64_t tile_m, uint64_t tile_n, uint64_t tile_k,
+                        float_mmacc_type_t type);
 
 mmacc_type_t get_mmacc_type(mcfg_t s1cfg, mcfg_t s2cfg, mcfg_t dcfg);
 

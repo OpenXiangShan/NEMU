@@ -80,9 +80,6 @@ def_EHelper(mmacc) {
 #ifndef CONFIG_SHARE_REF
   // When NEMU is not used as a reference model, execute MMA here directly.
   if (mmacc_type == MMACC_TYPE_INTEGER) {
-    bool packed = get_pack(s1mcfg) == 2;
-    bool s1_signed = is_signed_int_mtype(s1mcfg.type_code);
-    bool s2_signed = is_signed_int_mtype(s2mcfg.type_code);
 #ifdef CONFIG_AME_MMACC_VECTORIZE
     bool auto_vectorized = try_auto_vectorized_int8_mmacc(
       td, ts1, ts2, tile_m, tile_n, tile_k,
@@ -91,32 +88,8 @@ def_EHelper(mmacc) {
     );
     if (!auto_vectorized) {
 #endif
-      int64_t int_max = INT64_MAX >> (64 - 8 * (1 << dsize));
-      int64_t int_min = INT64_MIN >> (64 - 8 * (1 << dsize));
-      for (uint64_t i = 0; i < tile_m && tile_k != 0; i++) {
-        for (uint64_t j = 0; j < tile_n; j++) {
-          rtlreg_t acc;
-          get_mreg(td, i, j, &acc, dsize, true);
-          for (uint64_t k = 0; k < tile_k; k++) {
-            tmp_reg[1] = mma_int_operand(ts1, i, k, packed, s1_signed);
-            tmp_reg[2] = mma_int_operand(ts2, j, k, packed, s2_signed);
-            if (msaten->val) {
-              int64_t result = (int64_t)tmp_reg[1] * (int64_t)tmp_reg[2] + (int64_t)acc;
-              if (result > int_max) {
-                result = int_max;
-                msat->val = 1;
-              } else if (result < int_min) {
-                result = int_min;
-                msat->val = 1;
-              }
-              acc = result;
-            } else {
-              acc += tmp_reg[1] * tmp_reg[2];
-            }
-          }
-          set_mreg(td, i, j, acc, dsize);
-        }
-      }
+      scalar_int_mmacc(td, ts1, ts2, tile_m, tile_n, tile_k,
+                       s1mcfg, s2mcfg, dsize);
 #ifdef CONFIG_AME_MMACC_VECTORIZE
     }
 #endif
@@ -127,67 +100,27 @@ def_EHelper(mmacc) {
     mcsr->mfflags = mfflags->val;
   } else /* MMACC_TYPE_FLOAT */ {
 #ifndef CONFIG_FPU_NONE
-    ame_fp_matrix_begin(mfrm->val);
     float_mmacc_type_t float_mmacc_type = get_float_mmacc_type(
       dmcfg.type_code, s1mcfg.type_code, s2mcfg.type_code
     );
 #ifdef CONFIG_AME_MMACC_VECTORIZE
+    ame_fp_matrix_begin(mfrm->val);
     bool auto_vectorized = try_auto_vectorized_float_mmacc(
       td, ts1, ts2, tile_m, tile_n, tile_k,
       float_mmacc_type, mfrm->val
     );
+    uint32_t flags = ame_fp_matrix_end();
     if (!auto_vectorized) {
 #endif // CONFIG_AME_MMACC_VECTORIZE
-    word_t FPCALL_TYPE;
-    switch (float_mmacc_type) {
-      case FLOAT_MMACC_FP16_FP16_FP16:
-        FPCALL_TYPE = FPCALL_W16;
-        break;
-      case FLOAT_MMACC_FP16_FP16_FP32:
-        FPCALL_TYPE = FPCALL_W16_to_32;
-        break;
-      case FLOAT_MMACC_BF16_BF16_FP32:
-        FPCALL_TYPE = FPCALL_BF16;
-        break;
-      case FLOAT_MMACC_TF32_TF32_FP32:
-      case FLOAT_MMACC_FP32_FP32_FP32:
-        FPCALL_TYPE = FPCALL_W32;
-        break;
-      case FLOAT_MMACC_FP8E4M3_FP8E4M3_FP32:
-        FPCALL_TYPE = FPCALL_FP8E4M3;
-        break;
-      case FLOAT_MMACC_FP8E5M2_FP8E5M2_FP32:
-        FPCALL_TYPE = FPCALL_FP8E5M2;
-        break;
-      case FLOAT_MMACC_UNSUPPORTED:
-      default:
-        Loge("floating-point mma type not supported");
-        longjmp_exception(EX_II);
-    }
-    for (uint64_t i = 0; i < tile_m; i++) {
-      for (uint64_t j = 0; j < tile_n; j++) {
-        for (uint64_t k = 0; k < tile_k; k++) {
-          get_mreg(ts1, i, k, &tmp_reg[1], s1size, false);
-          get_mreg(ts2, j, k, &tmp_reg[2], s2size, false);
-          if (float_mmacc_type == FLOAT_MMACC_TF32_TF32_FP32) {
-            tmp_reg[1] &= UINT32_C(0xffffe000);
-            tmp_reg[2] &= UINT32_C(0xffffe000);
-          }
-
-          get_mreg(td, i, j, &tmp_reg[0], dsize, false);
-          rtl_hostcall(s, HOSTCALL_MFP, &tmp_reg[0], &tmp_reg[1], &tmp_reg[2],
-                       FPCALL_CMD(FPCALL_MADD, FPCALL_TYPE));
-          set_mreg(td, i, j, tmp_reg[0], dsize);
-        }
-      }
-    }
+      scalar_float_mmacc(td, ts1, ts2, tile_m, tile_n, tile_k, float_mmacc_type);
 #ifdef CONFIG_AME_MMACC_VECTORIZE
+    } else {
+      const uint32_t matrix_fp_mask = FPCALL_EX_NX | FPCALL_EX_UF |
+                                      FPCALL_EX_OF | FPCALL_EX_NV;
+      mfflags->val |= flags & matrix_fp_mask;
+      mcsr->mfflags = mfflags->val;
     }
 #endif // CONFIG_AME_MMACC_VECTORIZE
-    const uint32_t matrix_fp_mask = FPCALL_EX_NX | FPCALL_EX_UF |
-                                    FPCALL_EX_OF | FPCALL_EX_NV;
-    mfflags->val |= ame_fp_matrix_end() & matrix_fp_mask;
-    mcsr->mfflags = mfflags->val;
 #else // CONFIG_FPU_NONE
     longjmp_exception(EX_II);
 #endif // CONFIG_FPU_NONE
