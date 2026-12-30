@@ -93,14 +93,15 @@ def_EHelper(mmacc) {
 #endif
       int64_t int_max = INT64_MAX >> (64 - 8 * (1 << dsize));
       int64_t int_min = INT64_MIN >> (64 - 8 * (1 << dsize));
-      for (uint64_t i = 0; i < tile_m; i++) {
+      for (uint64_t i = 0; i < tile_m && tile_k != 0; i++) {
         for (uint64_t j = 0; j < tile_n; j++) {
+          rtlreg_t acc;
+          get_mreg(td, i, j, &acc, dsize, true);
           for (uint64_t k = 0; k < tile_k; k++) {
             tmp_reg[1] = mma_int_operand(ts1, i, k, packed, s1_signed);
             tmp_reg[2] = mma_int_operand(ts2, j, k, packed, s2_signed);
-            get_mreg(td, i, j, &tmp_reg[0], dsize, true);
             if (msaten->val) {
-              int64_t result = (int64_t)tmp_reg[1] * (int64_t)tmp_reg[2] + (int64_t)tmp_reg[0];
+              int64_t result = (int64_t)tmp_reg[1] * (int64_t)tmp_reg[2] + (int64_t)acc;
               if (result > int_max) {
                 result = int_max;
                 msat->val = 1;
@@ -108,12 +109,12 @@ def_EHelper(mmacc) {
                 result = int_min;
                 msat->val = 1;
               }
-              set_mreg(td, i, j, result, dsize);
+              acc = result;
             } else {
-              tmp_reg[0] = tmp_reg[1] * tmp_reg[2] + tmp_reg[0];
-              set_mreg(td, i, j, tmp_reg[0], dsize);
+              acc += tmp_reg[1] * tmp_reg[2];
             }
           }
+          set_mreg(td, i, j, acc, dsize);
         }
       }
 #ifdef CONFIG_AME_MMACC_VECTORIZE
