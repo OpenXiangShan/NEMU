@@ -40,9 +40,21 @@
 static bool inval_as_flush(void) {
   return (cpu.mode != MODE_M && menvcfg->cbie == 1) ||
          (cpu.mode == MODE_U && senvcfg->cbie == 1) ||
-         (cpu.v && henvcfg->cbie == 1);
+         MUXDEF(CONFIG_RVH, cpu.v && henvcfg->cbie == 1, false);
 }
 #endif
+
+// CBIE permits invalidation when nonzero. CBZE and CBCFE are single bits.
+static inline void check_cbo_permission(bool machine, bool supervisor, bool hypervisor) {
+  bool virt = MUXDEF(CONFIG_RVH, cpu.v, false);
+  if ((cpu.mode != MODE_M && !machine) || (!virt && cpu.mode == MODE_U && !supervisor)) {
+    longjmp_exception(EX_II);
+  }
+  if (virt && ((cpu.mode == MODE_S && !hypervisor) ||
+               (cpu.mode == MODE_U && !(hypervisor && supervisor)))) {
+    longjmp_exception(EX_VI);
+  }
+}
 
 static void paddr_check(paddr_t paddr, vaddr_t vaddr, int type) {
   check_paddr(paddr, 8, type, MEM_TYPE_WRITE, cpu.mode, vaddr);
@@ -118,6 +130,7 @@ static int convert_load_to_store_exception(int ori_cause) {
 
 
 void cbo_zero(Decode *s){
+  check_cbo_permission(menvcfg->cbze, senvcfg->cbze, MUXDEF(CONFIG_RVH, henvcfg->cbze, false));
   rtlreg_t* addr_p = dsrc1;
 
   not_translate_check(*addr_p, MEM_TYPE_WRITE);
@@ -132,6 +145,7 @@ void cbo_zero(Decode *s){
 }
 
 void cbo_inval(Decode *s){
+  check_cbo_permission(menvcfg->cbie, senvcfg->cbie, MUXDEF(CONFIG_RVH, henvcfg->cbie, false));
   int cause;
   PUSH_CONTEXT(&cause);
   if (cause) {
@@ -155,6 +169,7 @@ void cbo_inval(Decode *s){
 }
 
 void cbo_flush(Decode *s){
+  check_cbo_permission(menvcfg->cbcfe, senvcfg->cbcfe, MUXDEF(CONFIG_RVH, henvcfg->cbcfe, false));
   int cause;
   PUSH_CONTEXT(&cause);
   if (cause) {
@@ -174,6 +189,7 @@ void cbo_flush(Decode *s){
 }
 
 void cbo_clean(Decode *s){
+  check_cbo_permission(menvcfg->cbcfe, senvcfg->cbcfe, MUXDEF(CONFIG_RVH, henvcfg->cbcfe, false));
   int cause;
   PUSH_CONTEXT(&cause);
   if (cause) {
@@ -196,6 +212,7 @@ void cbo_clean(Decode *s){
  * MMU impl
  */
 void cbo_zero_mmu(Decode *s){
+  check_cbo_permission(menvcfg->cbze, senvcfg->cbze, MUXDEF(CONFIG_RVH, henvcfg->cbze, false));
   rtlreg_t *addr_p = dsrc1;
 
   paddr_t base_addr_p = translate_and_check(*addr_p, MEM_TYPE_WRITE);
@@ -210,6 +227,7 @@ void cbo_zero_mmu(Decode *s){
 }
 
 void cbo_inval_mmu(Decode *s){
+  check_cbo_permission(menvcfg->cbie, senvcfg->cbie, MUXDEF(CONFIG_RVH, henvcfg->cbie, false));
   int cause;
   PUSH_CONTEXT(&cause);
   if (cause) {
@@ -233,6 +251,7 @@ void cbo_inval_mmu(Decode *s){
 }
 
 void cbo_flush_mmu(Decode *s){
+  check_cbo_permission(menvcfg->cbcfe, senvcfg->cbcfe, MUXDEF(CONFIG_RVH, henvcfg->cbcfe, false));
   int cause;
   PUSH_CONTEXT(&cause);
   if (cause) {
@@ -252,6 +271,7 @@ void cbo_flush_mmu(Decode *s){
 }
 
 void cbo_clean_mmu(Decode *s){
+  check_cbo_permission(menvcfg->cbcfe, senvcfg->cbcfe, MUXDEF(CONFIG_RVH, henvcfg->cbcfe, false));
   int cause;
   PUSH_CONTEXT(&cause);
   if (cause) {
