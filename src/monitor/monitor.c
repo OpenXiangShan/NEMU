@@ -21,6 +21,7 @@
 #include <memory/image_loader.h>
 #include <memory/paddr.h>
 #include <getopt.h>
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -88,6 +89,22 @@ void sig_handler(int signum) {
   }
 }
 
+#ifdef CONFIG_ISA_riscv64
+bool cpt_at_user;
+uint64_t cpt_s_pc, cpt_after;
+
+static uint64_t cpt_number(const char *value) {
+  char *end;
+  errno = 0;
+  uint64_t result = strtoull(value, &end, 0);
+  if (errno || value == end || *end || *value == '-') {
+    fprintf(stderr, "Invalid checkpoint argument: %s\n", value);
+    exit(EXIT_FAILURE);
+  }
+  return result;
+}
+#endif
+
 static inline int parse_args(int argc, char *argv[]) {
   const struct option table[] = {
     {"batch"    , no_argument      , NULL, 'b'},
@@ -124,6 +141,11 @@ static inline int parse_args(int argc, char *argv[]) {
     {"enable-libcheckpoint", no_argument, NULL, 19},
     {"semantic-cpt"       , required_argument, NULL,  18},
     {"checkpoint-on-nemutrap" , no_argument, NULL,  20},
+
+#ifdef CONFIG_ISA_riscv64
+    {"cpt-at"             , required_argument, NULL, 21},
+    {"cpt-after"          , required_argument, NULL, 22},
+#endif
 
     // profiling
     {"simpoint-profile"   , no_argument      , NULL, 3},
@@ -182,6 +204,21 @@ static inline int parse_args(int argc, char *argv[]) {
       case 20:
         checkpoint_state = CheckpointOnNEMUTrap;
         break;
+
+#ifdef CONFIG_ISA_riscv64
+      case 21:
+        checkpoint_state = CheckpointOnNEMUTrap;
+        cpt_at_user = strcmp(optarg, "user") == 0;
+        cpt_s_pc = cpt_at_user ? 0 : cpt_number(optarg);
+        if (!cpt_at_user && (!cpt_s_pc || (cpt_s_pc & 1))) {
+          fprintf(stderr, "Expected a nonzero halfword-aligned supervisor PC\n");
+          exit(EXIT_FAILURE);
+        }
+        break;
+      case 22:
+        cpt_after = cpt_number(optarg);
+        break;
+#endif
 
       case 'r':
         restorer = optarg;
@@ -304,6 +341,10 @@ static inline int parse_args(int argc, char *argv[]) {
         printf("\t--enable-libcheckpoint  Use this option to enable Libcheckpoint-supported ckpt.\n");
         printf("\t--semantic-cpt           Use this option to allow NEMU generate checkpoint from semantic-cpt profiling file\n");
         printf("\t--checkpoint-on-nemutrap Use this option to generate checkpoint after exec nemu_trap immediately\n");
+#ifdef CONFIG_ISA_riscv64
+        printf("\t--cpt-at=user|PC         Save once at U-mode entry or an S-mode basic block PC\n");
+        printf("\t--cpt-after=N            Require at least N instructions before --cpt-at\n");
+#endif
 //        printf("\t--map-cpt               map to this file as pmem, which can be treated as a checkpoint.\n"); //comming back soon
 
         printf("\t--flash-image=FLASH_IMAGE             image path of flash\n");

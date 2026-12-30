@@ -486,7 +486,13 @@ uint64_t per_bb_profile(Decode *prev_s, Decode *s) {
   case SemanticCheckpointing:
       break;
   case CheckpointOnNEMUTrap:
-      break;
+#if defined(CONFIG_ISA_riscv64) && !defined(CONFIG_SHARE)
+    // Select the next basic block before publishing s->pc to the serializer.
+    if ((cpt_at_user || cpt_s_pc) && abs_inst_count < cpt_after) return abs_inst_count;
+    if (cpt_at_user && cpu.mode != MODE_U) return abs_inst_count;
+    if (cpt_s_pc && (cpu.mode != MODE_S || s->pc != cpt_s_pc)) return abs_inst_count;
+#endif
+    break;
   }
 
   cpu.pc = s->pc;

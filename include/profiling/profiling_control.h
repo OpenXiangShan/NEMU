@@ -29,6 +29,11 @@ extern bool recvd_manual_uniform_cpt;
 
 extern bool force_cpt_mmode;
 
+#if defined(CONFIG_ISA_riscv64) && !defined(CONFIG_SHARE)
+extern bool cpt_at_user;
+extern uint64_t cpt_s_pc, cpt_after;
+#endif
+
 extern bool workload_loaded;
 extern bool donot_skip_boot;
 
