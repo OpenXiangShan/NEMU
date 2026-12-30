@@ -283,7 +283,7 @@ static inline int macc_reg_index(int reg) {
 #define def_auto_vectorized_int8_mmacc(name, lhs_type, rhs_type) \
 static void name( \
   int acc_idx, int ts1, int ts2, \
-  uint64_t tile_m, uint64_t tile_n, uint64_t tile_k \
+  uint64_t tile_m, uint64_t tile_n, uint64_t tile_k, bool saturation \
 ) { \
   for (uint64_t i = 0; i < tile_m; i++) { \
     const lhs_type *restrict lhs_row = \
@@ -292,11 +292,19 @@ static void name( \
     for (uint64_t j = 0; j < tile_n; j++) { \
       const rhs_type *restrict rhs_row = \
         (const rhs_type *)cpu.mtr[ts2][j]._8; \
-      int32_t product_sum = 0; \
+      uint32_t acc = dest_row[j]; \
+      uint32_t bound = tile_k * (UINT8_MAX * UINT8_MAX); \
+      bool check = saturation && acc - (uint32_t)INT32_MIN - bound > UINT32_MAX - 2 * bound; \
       for (uint64_t k = 0; k < tile_k; k++) { \
-        product_sum += (int32_t)lhs_row[k] * (int32_t)rhs_row[k]; \
+        int32_t product = (int32_t)lhs_row[k] * (int32_t)rhs_row[k]; \
+        uint32_t sum = acc + (uint32_t)product; \
+        if (check && (((acc ^ sum) & ((uint32_t)product ^ sum)) >> 31)) { \
+          sum = INT32_MAX + (acc >> 31); \
+          msat->val = 1; \
+        } \
+        acc = sum; \
       } \
-      dest_row[j] += (uint32_t)product_sum; \
+      dest_row[j] = acc; \
     } \
   } \
 }
@@ -563,22 +571,21 @@ bool try_auto_vectorized_int8_mmacc(
   bool valid_types = d_type == MTYPECODE_INT32 &&
                      (s1_type == MTYPECODE_INT8 || s1_type == MTYPECODE_UINT8) &&
                      (s2_type == MTYPECODE_INT8 || s2_type == MTYPECODE_UINT8);
-  const uint64_t max_safe_tile_k = INT32_MAX / (UINT8_MAX * UINT8_MAX);
-  if (!valid_types || saturation || tile_k > max_safe_tile_k) {
+  if (!valid_types) {
     return false;
   }
 
   int acc_idx = macc_reg_index(td);
   if (s1_type == MTYPECODE_INT8) {
     if (s2_type == MTYPECODE_INT8) {
-      mmacc_i8_i8(acc_idx, ts1, ts2, tile_m, tile_n, tile_k);
+      mmacc_i8_i8(acc_idx, ts1, ts2, tile_m, tile_n, tile_k, saturation);
     } else {
-      mmacc_i8_u8(acc_idx, ts1, ts2, tile_m, tile_n, tile_k);
+      mmacc_i8_u8(acc_idx, ts1, ts2, tile_m, tile_n, tile_k, saturation);
     }
   } else if (s2_type == MTYPECODE_INT8) {
-    mmacc_u8_i8(acc_idx, ts1, ts2, tile_m, tile_n, tile_k);
+    mmacc_u8_i8(acc_idx, ts1, ts2, tile_m, tile_n, tile_k, saturation);
   } else {
-    mmacc_u8_u8(acc_idx, ts1, ts2, tile_m, tile_n, tile_k);
+    mmacc_u8_u8(acc_idx, ts1, ts2, tile_m, tile_n, tile_k, saturation);
   }
   return true;
 }
