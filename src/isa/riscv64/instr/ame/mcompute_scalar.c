@@ -111,6 +111,7 @@ static const mmacc_format_t mmacc_formats[] = {
 typedef struct {
   int32_t significand;
   uint16_t exponent;
+  bool signaling_nan;
 } mmacc_operand_t;
 
 // Exponent 255 represents special values. A significand of 0 means NaN;
@@ -126,14 +127,15 @@ static inline mmacc_operand_t decode_operand(uint32_t bits, const mmacc_format_t
 
   if (unlikely(exponent == exponent_mask)) {
     if (!format->e4m3) {
-      return (mmacc_operand_t){fraction ? 0 : sign, 255};
+      bool signaling_nan = fraction && !(fraction & (1u << (format->fraction_bits - 1)));
+      return (mmacc_operand_t){fraction ? 0 : sign, 255, signaling_nan};
     }
     if (fraction == fraction_mask) {
-      return (mmacc_operand_t){0, 255};
+      return (mmacc_operand_t){0, 255, false};
     }
   }
   int magnitude = fraction + (exponent ? fraction_mask + 1 : 0);
-  return (mmacc_operand_t){sign * magnitude, exponent ? exponent : 1};
+  return (mmacc_operand_t){sign * magnitude, exponent ? exponent : 1, false};
 }
 
 static void decode_row(mmacc_operand_t *decoded, int reg, uint64_t row, uint64_t tile_k,
@@ -145,11 +147,13 @@ static void decode_row(mmacc_operand_t *decoded, int reg, uint64_t row, uint64_t
   }
 }
 
-static inline uint64_t round_shift(uint64_t magnitude, unsigned shift, bool negative, unsigned rm) {
+static inline uint64_t round_shift(uint64_t magnitude, unsigned shift, bool negative, unsigned rm,
+                                   bool *inexact) {
   if (shift == 0) return magnitude;
   uint64_t retained = shift < 64 ? magnitude >> shift : 0;
-  if (rm == FPCALL_RM_RTZ) return retained;
   uint64_t discarded = shift < 64 ? magnitude - (retained << shift) : magnitude;
+  *inexact |= discarded != 0;
+  if (rm == FPCALL_RM_RTZ) return retained;
   if (rm == FPCALL_RM_RDN) return retained + (negative && discarded != 0);
   if (rm == FPCALL_RM_RUP) return retained + (!negative && discarded != 0);
   if (shift > 64) return retained;
@@ -159,7 +163,8 @@ static inline uint64_t round_shift(uint64_t magnitude, unsigned shift, bool nega
 }
 
 // Round on the common alignment grid before adding the terms.
-static inline int32_t align_term(int64_t value, int extra_bits, unsigned distance, unsigned rm) {
+static inline int32_t align_term(int64_t value, int extra_bits, unsigned distance, unsigned rm,
+                                 bool *inexact) {
   bool negative = value < 0;
   uint64_t magnitude = negative ? -value : value;
   unsigned shift = distance < 31 ? distance : 31;
@@ -168,25 +173,38 @@ static inline int32_t align_term(int64_t value, int extra_bits, unsigned distanc
   } else {
     shift += -extra_bits;
   }
-  int32_t aligned = round_shift(magnitude, shift, negative, rm);
+  int32_t aligned = round_shift(magnitude, shift, negative, rm, inexact);
   return negative ? -aligned : aligned;
 }
 
-static uint32_t pack_block(int64_t sum, int exponent, bool fp16_acc, unsigned rm) {
+static uint32_t pack_block(int64_t sum, int exponent, bool fp16_acc, unsigned rm, uint32_t *flags) {
   if (!sum) return 0;
   const int fraction_bits = fp16_acc ? 10 : 23;
   const int exponent_max = fp16_acc ? 31 : 255;
   const int bias_delta = fp16_acc ? 127 - 15 : 0;
   uint32_t sign_bit = fp16_acc ? UINT32_C(0x8000) : UINT32_C(0x80000000);
-  uint32_t sign = sum < 0 ? sign_bit : 0;
-  uint64_t magnitude = sum < 0 ? -sum : sum;
+  bool negative = sum < 0;
+  uint32_t sign = negative ? sign_bit : 0;
+  uint64_t magnitude = negative ? -sum : sum;
   int leading = 63 - __builtin_clzll(magnitude);
   int biased_exponent = exponent + leading - MMACC_ALIGN_FRACTION - bias_delta;
   // Use the destination's subnormal grid directly to avoid double rounding.
-  int shift = leading - fraction_bits;
+  int precision_shift = leading - fraction_bits;
+  int shift = precision_shift;
   if (biased_exponent <= 0) shift += 1 - biased_exponent;
-  uint32_t mantissa = shift > 0 ? round_shift(magnitude, shift, sum < 0, rm) : magnitude << -shift;
+  bool inexact = false;
+  uint32_t mantissa = shift > 0 ? round_shift(magnitude, shift, negative, rm, &inexact)
+                                : magnitude << -shift;
+  if (inexact) *flags |= FPCALL_EX_NX;
   if (biased_exponent <= 0) {
+    if (inexact) {
+      // Detect tininess after rounding to destination precision with an unbounded exponent.
+      bool tiny = true;
+      if (biased_exponent == 0 && precision_shift > 0) {
+        tiny = round_shift(magnitude, precision_shift, negative, rm, &inexact) < (2u << fraction_bits);
+      }
+      if (tiny) *flags |= FPCALL_EX_UF;
+    }
     return mantissa || rm != FPCALL_RM_RTZ ? sign | mantissa : 0;
   }
   if (mantissa == (2u << fraction_bits)) {
@@ -194,6 +212,7 @@ static uint32_t pack_block(int64_t sum, int exponent, bool fp16_acc, unsigned rm
     biased_exponent++;
   }
   if (biased_exponent >= exponent_max) {
+    *flags |= FPCALL_EX_OF | FPCALL_EX_NX;
     uint32_t inf = (uint32_t)exponent_max << fraction_bits;
     // The RTL's truncating path maps finite overflow to infinity.
     bool finite = (rm == FPCALL_RM_RDN && sum > 0) || (rm == FPCALL_RM_RUP && sum < 0);
@@ -204,7 +223,8 @@ static uint32_t pack_block(int64_t sum, int exponent, bool fp16_acc, unsigned rm
 }
 
 static inline uint32_t reduce_block(const mmacc_operand_t *a, const mmacc_operand_t *b, unsigned lanes,
-                                    uint32_t acc, const mmacc_format_t *format, bool fp16_acc, unsigned rm) {
+                                    uint32_t acc, const mmacc_format_t *format, bool fp16_acc,
+                                    unsigned rm, uint32_t *flags) {
   // FP16 writeback uses the same internal scale as FP32 and rounds to the
   // destination format at the end of each block.
   const unsigned acc_fraction_bits = fp16_acc ? 10 : 23;
@@ -214,10 +234,14 @@ static inline uint32_t reduce_block(const mmacc_operand_t *a, const mmacc_operan
   unsigned acc_fraction = acc & ((1u << acc_fraction_bits) - 1);
   int acc_exp = (acc & acc_inf) >> acc_fraction_bits;
   bool acc_is_special = (acc & acc_inf) == acc_inf;
+  bool nan = acc_is_special && acc_fraction;
   unsigned infinities = 0;
   if (unlikely(acc_is_special)) {
-    if (acc_fraction) return acc_nan;
-    infinities = 1u << (acc >> acc_sign_shift);
+    if (!nan) {
+      infinities = 1u << (acc >> acc_sign_shift);
+    } else if (!(acc_fraction & (1u << (acc_fraction_bits - 1)))) {
+      *flags |= FPCALL_EX_NV;
+    }
   }
   int32_t acc_sig = acc_is_special ? 0 : acc_fraction + (acc_exp ? 1u << acc_fraction_bits : 0);
   if (acc >> acc_sign_shift) acc_sig = -acc_sig;
@@ -235,8 +259,15 @@ static inline uint32_t reduce_block(const mmacc_operand_t *a, const mmacc_operan
     int a_exp = a[k].exponent;
     int b_exp = b[k].exponent;
     if (unlikely(a_exp == 255 || b_exp == 255)) {
-      if (!a_sig || !b_sig) return acc_nan; // NaN or zero times infinity
-      infinities |= 1u << ((a_sig < 0) != (b_sig < 0));
+      if (!a_sig || !b_sig) {
+        bool operand_nan = (a_exp == 255 && !a_sig) || (b_exp == 255 && !b_sig);
+        if (!operand_nan || a[k].signaling_nan || b[k].signaling_nan) {
+          *flags |= FPCALL_EX_NV; // Signaling NaN or zero times infinity.
+        }
+        nan = true;
+      } else {
+        infinities |= 1u << ((a_sig < 0) != (b_sig < 0));
+      }
       products[k] = 0;
       exponents[k] = 0;
       continue;
@@ -247,9 +278,10 @@ static inline uint32_t reduce_block(const mmacc_operand_t *a, const mmacc_operan
     products[k] = product;
     if (product && product_exp > exponent) exponent = product_exp;
   }
-  if (unlikely(infinities)) {
+  if (unlikely(nan || infinities)) {
+    if (infinities == 3) *flags |= FPCALL_EX_NV;
     uint32_t sign = (infinities >> 1) << acc_sign_shift;
-    return infinities == 3 ? acc_nan : acc_inf | sign;
+    return nan || infinities == 3 ? acc_nan : acc_inf | sign;
   }
   if (exponent == INT32_MIN) return 0;
 
@@ -257,19 +289,21 @@ static inline uint32_t reduce_block(const mmacc_operand_t *a, const mmacc_operan
   // half has two segments. The total is bounded by 32 * (15 * 15 << 19)
   // + (1 << 26), which fits the signed 33-bit sum. The adder tree can be
   // collapsed once all terms have been aligned.
+  bool inexact = false;
   int64_t sum = acc_sig ? align_term(acc_sig, MMACC_ALIGN_FRACTION - acc_fraction_bits,
-                                     exponent - acc_exp, rm) : 0;
+                                     exponent - acc_exp, rm, &inexact) : 0;
   for (unsigned k = 0; k < lanes; k++) {
     if (products[k]) {
-      sum += align_term(products[k], product_shift, exponent - exponents[k], rm);
+      sum += align_term(products[k], product_shift, exponent - exponents[k], rm, &inexact);
     }
   }
-  return pack_block(sum, exponent, fp16_acc, rm);
+  if (inexact) *flags |= FPCALL_EX_NX;
+  return pack_block(sum, exponent, fp16_acc, rm, flags);
 }
 
 static inline __attribute__((always_inline))
-void reduce_tile(int td, int ts1, int ts2, uint64_t tile_m, uint64_t tile_n, uint64_t tile_k,
-                 const mmacc_format_t *format, bool fp16_acc, unsigned rm) {
+uint32_t reduce_tile(int td, int ts1, int ts2, uint64_t tile_m, uint64_t tile_n, uint64_t tile_k,
+                     const mmacc_format_t *format, bool fp16_acc, unsigned rm) {
   // Decode each source element once. Reuse B across output rows and the
   // current A row across output columns. Missing K lanes are positive zero.
   mmacc_operand_t b[ROWNUM][TRENUM8];
@@ -277,6 +311,7 @@ void reduce_tile(int td, int ts1, int ts2, uint64_t tile_m, uint64_t tile_n, uin
     decode_row(b[j], ts2, j, tile_k, format);
   }
   const unsigned block_lanes = MMACC_REDUCE_BYTES >> format->log2_bytes;
+  uint32_t flags = 0;
   for (uint64_t i = 0; i < tile_m; i++) {
     mmacc_operand_t a[TRENUM8];
     decode_row(a, ts1, i, tile_k, format);
@@ -284,7 +319,7 @@ void reduce_tile(int td, int ts1, int ts2, uint64_t tile_m, uint64_t tile_n, uin
       uint32_t acc = fp16_acc ? macc_l16(td, i, j) : macc_l32(td, i, j);
       for (uint64_t k = 0; k < tile_k; k += block_lanes) {
         unsigned lanes = tile_k - k < block_lanes ? tile_k - k : block_lanes;
-        acc = reduce_block(a + k, b[j] + k, lanes, acc, format, fp16_acc, rm);
+        acc = reduce_block(a + k, b[j] + k, lanes, acc, format, fp16_acc, rm, &flags);
       }
       if (fp16_acc) {
         macc_l16(td, i, j) = acc;
@@ -293,19 +328,19 @@ void reduce_tile(int td, int ts1, int ts2, uint64_t tile_m, uint64_t tile_n, uin
       }
     }
   }
+  return flags;
 }
 
-void scalar_float_mmacc(int td, int ts1, int ts2,
-                        uint64_t tile_m, uint64_t tile_n, uint64_t tile_k,
-                        float_mmacc_type_t type, unsigned rm) {
-  if (tile_m == 0 || tile_n == 0 || tile_k == 0) return;
+uint32_t scalar_float_mmacc(int td, int ts1, int ts2,
+                            uint64_t tile_m, uint64_t tile_n, uint64_t tile_k,
+                            float_mmacc_type_t type, unsigned rm) {
+  if (tile_m == 0 || tile_n == 0 || tile_k == 0) return 0;
 
   const mmacc_format_t *format = &mmacc_formats[type];
   if (type == FLOAT_MMACC_FP16_FP16_FP16) {
-    reduce_tile(td, ts1, ts2, tile_m, tile_n, tile_k, format, true, rm);
-  } else {
-    reduce_tile(td, ts1, ts2, tile_m, tile_n, tile_k, format, false, rm);
+    return reduce_tile(td, ts1, ts2, tile_m, tile_n, tile_k, format, true, rm);
   }
+  return reduce_tile(td, ts1, ts2, tile_m, tile_n, tile_k, format, false, rm);
 }
 
 #endif // CONFIG_FPU_NONE

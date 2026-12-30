@@ -63,9 +63,9 @@ void scalar_int_mmacc(int td, int ts1, int ts2,
                       uint64_t tile_m, uint64_t tile_n, uint64_t tile_k,
                       mcfg_t s1mcfg, mcfg_t s2mcfg, uint8_t dsize);
 
-void scalar_float_mmacc(int td, int ts1, int ts2,
-                        uint64_t tile_m, uint64_t tile_n, uint64_t tile_k,
-                        float_mmacc_type_t type, unsigned rm);
+uint32_t scalar_float_mmacc(int td, int ts1, int ts2,
+                            uint64_t tile_m, uint64_t tile_n, uint64_t tile_k,
+                            float_mmacc_type_t type, unsigned rm);
 
 mmacc_type_t get_mmacc_type(mcfg_t s1cfg, mcfg_t s2cfg, mcfg_t dcfg);
 

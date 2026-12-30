@@ -104,24 +104,24 @@ def_EHelper(mmacc) {
     float_mmacc_type_t float_mmacc_type = get_float_mmacc_type(
       dmcfg.type_code, s1mcfg.type_code, s2mcfg.type_code
     );
+    uint32_t flags;
 #ifdef CONFIG_AME_MMACC_VECTORIZE
     ame_fp_matrix_begin(rm);
     bool auto_vectorized = try_auto_vectorized_float_mmacc(
       td, ts1, ts2, tile_m, tile_n, tile_k,
       float_mmacc_type, rm
     );
-    uint32_t flags = ame_fp_matrix_end();
+    flags = ame_fp_matrix_end();
     if (!auto_vectorized) {
 #endif // CONFIG_AME_MMACC_VECTORIZE
-      scalar_float_mmacc(td, ts1, ts2, tile_m, tile_n, tile_k, float_mmacc_type, rm);
+      flags = scalar_float_mmacc(td, ts1, ts2, tile_m, tile_n, tile_k, float_mmacc_type, rm);
 #ifdef CONFIG_AME_MMACC_VECTORIZE
-    } else {
-      const uint32_t matrix_fp_mask = FPCALL_EX_NX | FPCALL_EX_UF |
-                                      FPCALL_EX_OF | FPCALL_EX_NV;
-      mfflags->val |= flags & matrix_fp_mask;
-      mcsr->mfflags = mfflags->val;
     }
 #endif // CONFIG_AME_MMACC_VECTORIZE
+    const uint32_t matrix_fp_mask = FPCALL_EX_NX | FPCALL_EX_UF |
+                                    FPCALL_EX_OF | FPCALL_EX_NV;
+    mfflags->val |= flags & matrix_fp_mask;
+    mcsr->mfflags = mfflags->val;
 #else // CONFIG_FPU_NONE
     longjmp_exception(EX_II);
 #endif // CONFIG_FPU_NONE
