@@ -11,7 +11,8 @@ struct Decode;
 
 /*
  * Complete PAGE_CHECK preflight for AME matrix load/store, including
- * ordinary widths and the packed INT4/UINT4/NVFP4/MXFP4/MXINT4 formats.
+ * ordinary widths, Scale accesses (one byte per scale group), and the packed
+ * INT4/UINT4/NVFP4/MXFP4/MXINT4 formats.
  *
  * On success, control returns to the original upstream address-translation
  * and physical-access path; no physical address is returned or cached. The

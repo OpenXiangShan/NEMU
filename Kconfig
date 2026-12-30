@@ -298,17 +298,19 @@ config AME_MATRIX_PAGE_CHECK
   default n
   help
     Enable a complete page-level preflight for AME matrix loads and stores.
-    This covers ordinary matrix element widths and the five packed nibble
-    formats (INT4, UINT4, NVFP4, MXFP4 and MXINT4, one byte per packed access).
-    Every accessed byte range is translated and checked for physical
-    permissions and PMEM coverage before dispatch. Pages in stride gaps that
-    are not part of any accessed row are skipped. The whole accessed footprint
-    must map contiguously: a page fault or mapping discontinuity aborts with
-    a [NEMU][MATRIX_PAGE_CHECK] diagnostic before any data transfer. Physical
+    This covers ordinary matrix element widths, Scale accesses (one byte per
+    scale group), and the five packed nibble formats (INT4, UINT4, NVFP4,
+    MXFP4 and MXINT4, one byte per packed access). Every accessed byte range
+    is translated and checked for physical permissions and PMEM coverage
+    before dispatch. Pages in stride gaps that are not part of any accessed
+    row are skipped. The whole accessed footprint must map contiguously: a
+    page fault or mapping discontinuity aborts with a
+    [NEMU][MATRIX_PAGE_CHECK] diagnostic before any data transfer. Physical
     permission or PMEM coverage failures raise the normal guest access-fault
-    exception. Without this option matrix accesses translate only the base
-    address and assume the accessed footprint is physically contiguous; packed
-    nibble accesses still use a one-byte base translation. This option is
+    exception. Without this option matrix and Scale accesses translate only
+    the base address; software must guarantee the whole accessed footprint
+    is physically contiguous and has valid permissions. Packed nibble
+    accesses still use a one-byte base translation. This option is
     independent of AME_MEM_ACCESS_CHECK and is intended for diagnostics;
     disable it for performance.
 
