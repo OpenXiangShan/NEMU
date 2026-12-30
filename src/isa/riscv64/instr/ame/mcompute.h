@@ -100,19 +100,20 @@ def_EHelper(mmacc) {
     mcsr->mfflags = mfflags->val;
   } else /* MMACC_TYPE_FLOAT */ {
 #ifndef CONFIG_FPU_NONE
+    unsigned rm = mfrm->val;
     float_mmacc_type_t float_mmacc_type = get_float_mmacc_type(
       dmcfg.type_code, s1mcfg.type_code, s2mcfg.type_code
     );
 #ifdef CONFIG_AME_MMACC_VECTORIZE
-    ame_fp_matrix_begin(mfrm->val);
+    ame_fp_matrix_begin(rm);
     bool auto_vectorized = try_auto_vectorized_float_mmacc(
       td, ts1, ts2, tile_m, tile_n, tile_k,
-      float_mmacc_type, mfrm->val
+      float_mmacc_type, rm
     );
     uint32_t flags = ame_fp_matrix_end();
     if (!auto_vectorized) {
 #endif // CONFIG_AME_MMACC_VECTORIZE
-      scalar_float_mmacc(td, ts1, ts2, tile_m, tile_n, tile_k, float_mmacc_type);
+      scalar_float_mmacc(td, ts1, ts2, tile_m, tile_n, tile_k, float_mmacc_type, rm);
 #ifdef CONFIG_AME_MMACC_VECTORIZE
     } else {
       const uint32_t matrix_fp_mask = FPCALL_EX_NX | FPCALL_EX_UF |
