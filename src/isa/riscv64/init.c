@@ -102,7 +102,7 @@ void init_isa() {
 
 #ifdef CONFIG_RV_SVPBMT
   menvcfg->pbmte = 0;
-  henvcfg->pbmte = 0;
+  IFDEF(CONFIG_RVH, henvcfg->pbmte = 0);
 #endif //CONFIG_RV_SVPBMT
 
 #ifdef CONFIG_RV_CBO
