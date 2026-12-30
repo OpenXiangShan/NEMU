@@ -1827,6 +1827,11 @@ static word_t csr_read(uint32_t csrid) {
       return get_minstret();
 #endif // CONFIG_RV_ZICNTR
 
+#ifdef CONFIG_RV_ZIHPM_WRITABLE
+    case CSR_HPMCOUNTER_BASE ... CSR_HPMCOUNTER_BASE + CSR_HPMCOUNTER_NUM - 1:
+      return csr_array[CSR_MHPMCOUNTER_BASE + (csrid - CSR_HPMCOUNTER_BASE)];
+#endif
+
 #ifdef CONFIG_RVV
     case CSR_VLENB: return VLEN >> 3;
 #endif // CONFIG_RVV
@@ -2964,7 +2969,9 @@ static void csr_write(uint32_t csrid, word_t src) {
     case CSR_MINSTRET: minstret->val = set_minstret(src); break;
 
 #ifdef CONFIG_RV_ZIHPM
-    case CSR_MHPMCOUNTER_BASE ... CSR_MHPMCOUNTER_BASE+CSR_MHPMCOUNTER_NUM-1: break;
+    case CSR_MHPMCOUNTER_BASE ... CSR_MHPMCOUNTER_BASE + CSR_MHPMCOUNTER_NUM - 1:
+      IFDEF(CONFIG_RV_ZIHPM_WRITABLE, *dest = src);
+      break;
 #endif // CONFIG_RV_ZIHPM
 
     case CUSTOM_CSR_MCOREPWR: *dest = mask_bitset(*dest, CUSTOM_CSR_MCOREPWR_WMASK, src); break;

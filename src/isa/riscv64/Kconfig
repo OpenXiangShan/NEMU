@@ -481,8 +481,16 @@ config RV_ZIHPM
     The Zihpm extension comprises up to 29 additional unprivileged 64-bit
     hardware performance counters, hpmcounter3-hpmcounter31.
 
-    Because mhpmcountern and mhpmeventn are all read-only zero on NEMU,
-    hpmcountern are also read-only zero.
+    By default the additional hardware counters are read-only zero.
+
+config RV_ZIHPM_WRITABLE
+  bool "Retain software writes to mhpmcounter3 through mhpmcounter31"
+  depends on RV_ZIHPM
+  default n
+  help
+    Allow firmware to discover the counters by writing and reading them.
+    Unprivileged hpmcounter reads reflect the machine counter value.
+    Hardware event counting and overflow are not modeled.
 
 config RV_CSR_MSECCFG
   bool "Machine Security Configuration CSR (mseccfg)"
