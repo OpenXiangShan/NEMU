@@ -297,12 +297,13 @@ static void name( \
       bool check = saturation && acc - (uint32_t)INT32_MIN - bound > UINT32_MAX - 2 * bound; \
       for (uint64_t k = 0; k < tile_k; k++) { \
         int32_t product = (int32_t)lhs_row[k] * (int32_t)rhs_row[k]; \
-        uint32_t sum = acc + (uint32_t)product; \
-        if (check && (((acc ^ sum) & ((uint32_t)product ^ sum)) >> 31)) { \
-          sum = INT32_MAX + (acc >> 31); \
+        int32_t sum; \
+        if (check && __builtin_add_overflow((int32_t)acc, product, &sum)) { \
+          acc = INT32_MAX + (acc >> 31); \
           msat->val = 1; \
+        } else { \
+          acc += (uint32_t)product; \
         } \
-        acc = sum; \
       } \
       dest_row[j] = acc; \
     } \
