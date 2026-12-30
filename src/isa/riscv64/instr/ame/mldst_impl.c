@@ -152,7 +152,8 @@ void exec_mst(Decode *s, uint64_t base_addr, uint64_t row_byte_stride,
     MMU_TRANSLATE, m_name, ts3);
 
 #ifdef CONFIG_AME_MEM_ACCESS_CHECK
-  mstore_queue_emplace(base_addr, row_byte_stride, row, column, msew, is_trans);
+  vaddr_t store_addr = get_effective_address(base_addr, MEM_TYPE_WRITE);
+  mstore_queue_emplace(store_addr, row_byte_stride, row, column, msew, is_trans);
 #endif // CONFIG_AME_MEM_ACCESS_CHECK
 }
 
@@ -285,7 +286,8 @@ void scale_ldst(Decode *s, bool is_b, bool transpose, bool store) {
     rtl_smm(s, &base, &stride, rows, groups, MSEW_SCALE, transpose,
       MMU_TRANSLATE, m_name, reg);
 #ifdef CONFIG_AME_MEM_ACCESS_CHECK
-    mstore_queue_emplace(base, stride, rows, groups, MSEW_SCALE, transpose);
+    vaddr_t store_addr = get_effective_address(base, MEM_TYPE_WRITE);
+    mstore_queue_emplace(store_addr, stride, rows, groups, MSEW_SCALE, transpose);
 #endif
   } else {
     mp_set_dirty();
