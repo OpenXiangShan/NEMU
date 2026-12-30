@@ -69,7 +69,8 @@ matrix_page_check_abort_fault(const matrix_page_check_context_t *ctx, int cause,
     memory_column = (int)(byte_offset * 2);
     element_offset = 0;
   } else {
-    const size_t element_bytes = (size_t)1 << ctx->msew;
+    /* Scale uses one byte per group: yields the logical group index. */
+    const size_t element_bytes = matrix_row_bytes(1, ctx->msew);
     memory_column = (int)(byte_offset / element_bytes);
     element_offset = (int)(byte_offset % element_bytes);
   }
@@ -213,10 +214,11 @@ static void matrix_page_check_core(const Decode *s, vaddr_t base,
                                    vaddr_t stride, int row, int column,
                                    int msew, bool transpose, bool is_store,
                                    char m_name, int mreg_id) {
-  /* Ordinary and packed matrix entries share this preflight. MSEW_PACKED4
-   * uses one-byte access units and packed row bytes; invalid widths keep
-   * the pre-existing EX_II. */
-  if (unlikely((msew != MSEW_PACKED4 && (msew < 0 || msew > 2)) ||
+  /* Ordinary, Scale and packed matrix entries share this preflight.
+   * MSEW_SCALE and MSEW_PACKED4 use one-byte access units; invalid widths
+   * keep the pre-existing EX_II. */
+  if (unlikely((msew != MSEW_SCALE && msew != MSEW_PACKED4 &&
+                (msew < 0 || msew > 2)) ||
                row < 0 || column < 0)) {
     longjmp_exception(EX_II);
   }

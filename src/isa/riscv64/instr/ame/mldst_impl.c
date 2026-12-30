@@ -33,7 +33,6 @@
 #include "ame/mstore_queue_wrapper.h"
 #endif // CONFIG_AME_MEM_ACCESS_CHECK
 #include "mcommon.h"
-#include <ame/matrix-memory.h>
 #include "ame/mstore.h"
 
 #ifdef PRINT_AMUCTRLIO
@@ -281,12 +280,17 @@ void scale_ldst(Decode *s, bool is_b, bool transpose, bool store) {
     groups = (k + group - 1) / group;
   }
   if (!rows || !groups) return;
-  if (scale_matrix_access(s, base, stride, rows, groups, transpose, store,
-                          is_b ? 'b' : 'a', reg)) {
-    if (!store) mp_set_dirty();
+  char m_name = is_b ? 'b' : 'a';
+  if (store) {
+    rtl_smm(s, &base, &stride, rows, groups, MSEW_SCALE, transpose,
+      MMU_TRANSLATE, m_name, reg);
 #ifdef CONFIG_AME_MEM_ACCESS_CHECK
-    if (store) mstore_queue_emplace(base, stride, rows, groups, MSEW_SCALE, transpose);
+    mstore_queue_emplace(base, stride, rows, groups, MSEW_SCALE, transpose);
 #endif
+  } else {
+    mp_set_dirty();
+    rtl_lmm(s, &base, &stride, rows, groups, MSEW_SCALE, transpose,
+      MMU_TRANSLATE, m_name, reg);
   }
 }
 
