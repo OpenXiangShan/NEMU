@@ -91,15 +91,10 @@ uint32_t ame_fp_matrix_end(void) {
 }
 #endif // CONFIG_FPU_NONE
 
-void require_matrix() {
-  // if (mstatus->ms == 0) {
-  //   longjmp_exception(EX_II);
-  // }
-  // #ifdef CONFIG_RVH
-  // if (cpu.v && vsstatus->ms == 0) {
-  //   longjmp_exception(EX_II);
-  // }
-  // #endif
+void require_matrix(void) {
+  if (!mp_enable()) {
+    longjmp_exception(EX_II);
+  }
 }
 
 #ifndef CONFIG_SHARE_REF
