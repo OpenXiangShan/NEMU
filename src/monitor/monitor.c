@@ -21,6 +21,7 @@
 #include <memory/image_loader.h>
 #include <memory/paddr.h>
 #include <getopt.h>
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,6 +50,10 @@ static bool store_cpt_in_flash = false;
 static bool enable_libcheckpoint = false;
 char compress_file_format = 0; // default is gz
 static char* semantic_cpt_path = NULL;
+
+#if defined(CONFIG_ISA_riscv64) && defined(CONFIG_RV_SSTC) && defined(CONFIG_CLINT_LOCAL_TIMER_INTERRUPT)
+uint64_t cpt_stip_min, cpt_stip_max;
+#endif
 
 extern char *mapped_cpt_file;  // defined in paddr.c
 extern bool map_image_as_output_cpt;
@@ -123,6 +128,9 @@ static inline int parse_args(int argc, char *argv[]) {
     {"store-cpt-in-flash" , no_argument, NULL, 17},
     {"enable-libcheckpoint", no_argument, NULL, 19},
     {"semantic-cpt"       , required_argument, NULL,  18},
+#if defined(CONFIG_ISA_riscv64) && defined(CONFIG_RV_SSTC) && defined(CONFIG_CLINT_LOCAL_TIMER_INTERRUPT)
+    {"cpt-stip-window"    , required_argument, NULL, 23},
+#endif
     {"checkpoint-on-nemutrap" , no_argument, NULL,  20},
 
     // profiling
@@ -178,6 +186,26 @@ static inline int parse_args(int argc, char *argv[]) {
       case 19:
         enable_libcheckpoint = true;
         break;
+
+#if defined(CONFIG_ISA_riscv64) && defined(CONFIG_RV_SSTC) && defined(CONFIG_CLINT_LOCAL_TIMER_INTERRUPT)
+      case 23: {
+        char *end;
+        errno = 0;
+        cpt_stip_min = strtoull(optarg, &end, 0);
+        if (errno || *optarg == '-' || !cpt_stip_min || *end != ':') {
+          fprintf(stderr, "Expected --cpt-stip-window=MIN:MAX with 0 < MIN <= MAX\n");
+          exit(EXIT_FAILURE);
+        }
+        const char *upper = end + 1;
+        cpt_stip_max = strtoull(upper, &end, 0);
+        if (errno || *upper == '-' || *end || cpt_stip_max < cpt_stip_min) {
+          fprintf(stderr, "Expected --cpt-stip-window=MIN:MAX with 0 < MIN <= MAX\n");
+          exit(EXIT_FAILURE);
+        }
+        checkpoint_state = CheckpointOnNEMUTrap;
+        break;
+      }
+#endif
 
       case 20:
         checkpoint_state = CheckpointOnNEMUTrap;
@@ -303,6 +331,9 @@ static inline int parse_args(int argc, char *argv[]) {
         printf("\t--store-cpt-in-flash    Use this option to save the checkpoint to flash storage.\n");
         printf("\t--enable-libcheckpoint  Use this option to enable Libcheckpoint-supported ckpt.\n");
         printf("\t--semantic-cpt           Use this option to allow NEMU generate checkpoint from semantic-cpt profiling file\n");
+#if defined(CONFIG_ISA_riscv64) && defined(CONFIG_RV_SSTC) && defined(CONFIG_CLINT_LOCAL_TIMER_INTERRUPT)
+        printf("\t--cpt-stip-window=MIN:MAX Save in S-mode MIN to MAX ticks before an enabled STIP\n");
+#endif
         printf("\t--checkpoint-on-nemutrap Use this option to generate checkpoint after exec nemu_trap immediately\n");
 //        printf("\t--map-cpt               map to this file as pmem, which can be treated as a checkpoint.\n"); //comming back soon
 

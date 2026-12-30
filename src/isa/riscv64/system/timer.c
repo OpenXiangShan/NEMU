@@ -21,7 +21,9 @@
 // - S-mode Timer: defined in Sstc Extension
 
 #include <utils.h>
+#include <isa.h>
 #include <device/alarm.h>
+#include <profiling/profiling_control.h>
 #include "../local-include/csr.h"
 
 #define TIMEBASE 1000000ul
@@ -53,6 +55,16 @@ uint64_t get_htime() {
   return mtime->val + htimedelta->val;
 }
 #endif // CONFIG_RVH
+
+#if !defined(CONFIG_SHARE) && defined(CONFIG_RV_SSTC) && defined(CONFIG_CLINT_LOCAL_TIMER_INTERRUPT)
+bool riscv_cpt_before_stip(void) {
+  if (cpu.mode != MODE_S || !menvcfg->stce || !mstatus->sie || !mie->stie) return false;
+  uint64_t now = get_mtime();
+  if (stimecmp->val <= now) return false;
+  uint64_t remaining = stimecmp->val - now;
+  return remaining >= cpt_stip_min && remaining <= cpt_stip_max;
+}
+#endif
 
 static word_t riscv_timer_interrupt_pending() {
 #ifdef CONFIG_CLINT_LOCAL_TIMER_INTERRUPT

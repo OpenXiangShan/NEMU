@@ -464,6 +464,12 @@ uint64_t per_bb_profile(Decode *prev_s, Decode *s) {
     return abs_inst_count;
   }
 
+#if defined(CONFIG_ISA_riscv64) && defined(CONFIG_RV_SSTC) && defined(CONFIG_CLINT_LOCAL_TIMER_INTERRUPT) && !defined(CONFIG_SHARE)
+  if (checkpoint_state == CheckpointOnNEMUTrap && cpt_stip_max && !riscv_cpt_before_stip()) {
+    return abs_inst_count;
+  }
+#endif
+
   switch (checkpoint_state) {
   case NoCheckpoint:
     return abs_inst_count;

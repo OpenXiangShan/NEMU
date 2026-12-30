@@ -32,6 +32,11 @@ extern bool force_cpt_mmode;
 extern bool workload_loaded;
 extern bool donot_skip_boot;
 
+#if defined(CONFIG_ISA_riscv64) && defined(CONFIG_RV_SSTC) && defined(CONFIG_CLINT_LOCAL_TIMER_INTERRUPT) && !defined(CONFIG_SHARE)
+extern uint64_t cpt_stip_min, cpt_stip_max;
+bool riscv_cpt_before_stip(void);
+#endif
+
 void start_profiling();
 
 #endif // __PROFILING_CONTROL_H__
