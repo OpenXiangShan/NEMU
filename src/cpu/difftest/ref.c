@@ -26,6 +26,7 @@
 #include <utils/hash.h>
 #include <cpu/cpu.h>
 #include <cpu/jit.h>
+#include <cpu/trace-ext.h>
 #include <difftest.h>
 
 #ifdef CONFIG_ISA_riscv64
@@ -235,6 +236,17 @@ bool difftest_raise_critical_error() {
   return cpu.critical_error;
 }
 #endif
+
+#ifdef CONFIG_ENABLE_TRACE_EXT
+int difftest_trace_ext(TraceExtEvent *event, unsigned skip_size) {
+  // The null-pointer handshake enables tracing and clears the pending event.
+  if (event == NULL) {
+    trace_ext_enable();
+    return 1;
+  }
+  return trace_ext_read(event, skip_size);
+}
+#endif // CONFIG_ENABLE_TRACE_EXT
 
 void difftest_exec(uint64_t n) {
   // FAST advances continuously; state copies remain explicit caller requests.

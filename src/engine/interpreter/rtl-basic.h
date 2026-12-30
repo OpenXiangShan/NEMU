@@ -21,6 +21,7 @@
 #include <profiling/profiling_control.h>
 #include <memory/vaddr.h>
 #include <generated/autoconf.h>
+#include <cpu/trace-ext.h>
 /* RTL basic instructions */
 
 #define def_rtl_compute_reg(name) \
@@ -317,6 +318,10 @@ end_of_rtl_jr:
 static inline def_rtl(jrelop, uint32_t relop,
     const rtlreg_t *src1, const rtlreg_t *src2, vaddr_t target) {
   bool is_jmp = interpret_relop(relop, *src1, *src2);
+#ifdef CONFIG_ENABLE_TRACE_EXT
+  // A taken branch can target the fall-through PC, so save the actual predicate.
+  trace_ext_branch_taken = is_jmp;
+#endif // CONFIG_ENABLE_TRACE_EXT
   IFDEF(CONFIG_BR_LOG, br_log_commit(s->pc, target, is_jmp, BR_BRANCH));
   rtl_j(s, (is_jmp ? target : s->snpc));
 }

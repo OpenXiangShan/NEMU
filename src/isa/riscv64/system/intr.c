@@ -15,6 +15,7 @@
 ***************************************************************************************/
 
 #include <cpu/difftest.h>
+#include <cpu/trace-ext.h>
 #include "../local-include/trigger.h"
 #include "../local-include/csr.h"
 #include "../local-include/intr.h"
@@ -77,6 +78,10 @@ static word_t get_trap_pc(word_t xtvec, word_t xcause) {
 }
 
 word_t raise_intr(word_t NO, vaddr_t epc) {
+#ifdef CONFIG_ENABLE_TRACE_EXT
+  // E-Trace trap metadata includes the privilege before trap entry.
+  const uint8_t trace_priv = trace_ext_enabled ? trace_ext_priv() : 0;
+#endif // CONFIG_ENABLE_TRACE_EXT
   IFDEF(CONFIG_SHARE, csr_difftest_mark_dirty());
   IFDEF(CONFIG_TDATA1_ICOUNT, trigger_icount_trap(cpu.TM));
 #ifdef CONFIG_RV_SDTRIG
@@ -406,6 +411,23 @@ word_t raise_intr(word_t NO, vaddr_t epc) {
     trap_pc = get_trap_pc(mtvec->val, mncause->val);
   }
 #endif //CONFIG_RV_SMRNMI
+#ifdef CONFIG_ENABLE_TRACE_EXT
+  if (trace_ext_enabled) {
+    // Read the trap CSRs after delegation and privilege updates select the handler.
+    uint64_t cause = cpu.mode == MODE_M ? mcause->val : scause->val;
+    uint64_t tval = cpu.mode == MODE_M ? mtval->val : stval->val;
+#ifdef CONFIG_RVH
+    if (cpu.v) {
+      cause = vscause->val;
+      tval = vstval->val;
+    }
+#endif // CONFIG_RVH
+#ifdef CONFIG_RV_SMRNMI
+    if (isNMI) cause = mncause->val;
+#endif // CONFIG_RV_SMRNMI
+    trace_ext_trap(epc, trap_pc, cause, tval, trace_priv, (NO & INTR_BIT) != 0);
+  }
+#endif // CONFIG_ENABLE_TRACE_EXT
   IFDEF(CONFIG_RV_SDTRIG, trigger_schedule_trap(cpu.TM, trap_action));
   IFDEF(CONFIG_RV_SDTRIG, cpu.TM->breakpoint_no_address = false);
   update_mmu_state();
