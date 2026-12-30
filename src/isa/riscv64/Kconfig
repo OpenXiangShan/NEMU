@@ -382,6 +382,15 @@ config TDATA1_ETRIGGER
   depends on RV_SDTRIG
   default n
 
+config RV_SDTRIG_TINFO_VERSION
+  int "Version field in the trigger information CSR"
+  depends on RV_SDTRIG
+  range 0 255
+  default 1
+  help
+    Set tinfo.version independently of the supported trigger types.
+    Some cores support mcontrol6 and report version zero.
+
 config TRIGGER_NUM
   int "Number of supported triggers"
   depends on RV_SDTRIG
