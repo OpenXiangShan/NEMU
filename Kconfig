@@ -83,6 +83,15 @@ config LIBCHECKPOINT_RESTORER
     LibCheckpoint support single core or multi core; s or u mode, and limited m mode checkpoint restore.
 endchoice
 
+config EXEC_BATCH_SIZE
+  int "Maximum instructions per standalone execution batch"
+  depends on !SHARE
+  range 1 2147483647
+  default 65536
+  help
+    A smaller batch refreshes deterministic device time more often.
+    This affects the resolution of rdtime in short guest loops.
+
 config ENGINE
   string
   default "interpreter" if ENGINE_INTERPRETER

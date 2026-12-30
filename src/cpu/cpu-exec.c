@@ -48,7 +48,7 @@
  */
 #define MAX_INSTR_TO_PRINT 10
 #ifndef CONFIG_SHARE
-#define BATCH_SIZE 65536
+#define BATCH_SIZE CONFIG_EXEC_BATCH_SIZE
 #else
 #define BATCH_SIZE 1
 #endif
