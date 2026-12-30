@@ -1897,8 +1897,8 @@ static word_t csr_read(uint32_t csrid) {
 #ifdef CONFIG_RV_SSCOFPMF
     case CSR_SCOUNTOVF:
       if (cpu.mode == MODE_M) return scountovf->val;
-      IFDEF(CONFIG_RVH, else if (cpu.v && cpu.mode == MODE_S) return (mcounteren->val & hcounteren->val & scountovf->val));
-      else if (cpu.mode == MODE_S) return (mcounteren->val & scountovf->val);
+      IFDEF(CONFIG_RVH, if (cpu.v && cpu.mode == MODE_S) return (mcounteren->val & hcounteren->val & scountovf->val));
+      if (cpu.mode == MODE_S) return (mcounteren->val & scountovf->val);
 #endif // CONFIG_RV_SSCOFPMF
 
 #ifdef CONFIG_RV_IMSIC
