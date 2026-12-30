@@ -17,93 +17,33 @@
 #include <common.h>
 
 def_EHelper(cbo_zero) {
-  // check illegal instruction exception
-  if((cpu.mode != MODE_M && !menvcfg->cbze) || (!cpu.v && cpu.mode == MODE_U && !senvcfg->cbze)){
-    longjmp_exception(EX_II);
-  } else if(cpu.v && ((cpu.mode == MODE_S && !henvcfg->cbze) || (cpu.mode == MODE_U && !(henvcfg->cbze && senvcfg->cbze)))){
-    longjmp_exception(EX_VI);
-  }
-
   cbo_zero(s);
 }
 
 def_EHelper(cbo_inval) {
-  // check illegal instruction exception
-  if((cpu.mode != MODE_M && menvcfg->cbie == 0) || (!cpu.v && cpu.mode == MODE_U && senvcfg->cbie == 0)){
-    longjmp_exception(EX_II);
-  } else if(cpu.v && ((cpu.mode == MODE_S && henvcfg->cbie == 0) || (cpu.mode == MODE_U && (henvcfg->cbie == 0 || senvcfg->cbie == 0)))){
-    longjmp_exception(EX_VI);
-  }
-
   cbo_inval(s);
 }
 
 def_EHelper(cbo_flush) {
-  // check illegal instruction exception
-  if((cpu.mode != MODE_M && !menvcfg->cbcfe) || (!cpu.v && cpu.mode == MODE_U && !senvcfg->cbcfe)){
-    longjmp_exception(EX_II);
-  } else if(cpu.v && ((cpu.mode == MODE_S && !henvcfg->cbcfe) || (cpu.mode == MODE_U && !(henvcfg->cbcfe && senvcfg->cbcfe)))){
-    longjmp_exception(EX_VI);
-  }
-
   cbo_flush(s);
 }
 
 def_EHelper(cbo_clean) {
-  // check illegal instruction exception
-  if((cpu.mode != MODE_M && !menvcfg->cbcfe) || (!cpu.v && cpu.mode == MODE_U && !senvcfg->cbcfe)){
-    longjmp_exception(EX_II);
-  } else if(cpu.v && ((cpu.mode == MODE_S && !henvcfg->cbcfe) || (cpu.mode == MODE_U && !(henvcfg->cbcfe && senvcfg->cbcfe)))){
-    longjmp_exception(EX_VI);
-  }
-
   cbo_clean(s);
 }
 
-/*
- * MMU Pattern
- */
-
 def_EHelper(cbo_zero_mmu) {
-  // check illegal instruction exception
-  if((cpu.mode != MODE_M && !menvcfg->cbze) || (!cpu.v && cpu.mode == MODE_U && !senvcfg->cbze)){
-    longjmp_exception(EX_II);
-  } else if(cpu.v && ((cpu.mode == MODE_S && !henvcfg->cbze) || (cpu.mode == MODE_U && !(henvcfg->cbze && senvcfg->cbze)))){
-    longjmp_exception(EX_VI);
-  }
-
   cbo_zero_mmu(s);
 }
 
 def_EHelper(cbo_inval_mmu) {
-  // check illegal instruction exception
-  if((cpu.mode != MODE_M && menvcfg->cbie == 0) || (!cpu.v && cpu.mode == MODE_U && senvcfg->cbie == 0)){
-    longjmp_exception(EX_II);
-  } else if(cpu.v && ((cpu.mode == MODE_S && henvcfg->cbie == 0) || (cpu.mode == MODE_U && (henvcfg->cbie == 0 || senvcfg->cbie == 0)))){
-    longjmp_exception(EX_VI);
-  }
-
   cbo_inval_mmu(s);
 }
 
 def_EHelper(cbo_flush_mmu) {
-  // check illegal instruction exception
-  if((cpu.mode != MODE_M && !menvcfg->cbcfe) || (!cpu.v && cpu.mode == MODE_U && !senvcfg->cbcfe)){
-    longjmp_exception(EX_II);
-  } else if(cpu.v && ((cpu.mode == MODE_S && !henvcfg->cbcfe) || (cpu.mode == MODE_U && !(henvcfg->cbcfe && senvcfg->cbcfe)))){
-    longjmp_exception(EX_VI);
-  }
-
   cbo_flush_mmu(s);
 }
 
 def_EHelper(cbo_clean_mmu) {
-  // check illegal instruction exception
-  if((cpu.mode != MODE_M && !menvcfg->cbcfe) || (!cpu.v && cpu.mode == MODE_U && !senvcfg->cbcfe)){
-    longjmp_exception(EX_II);
-  } else if(cpu.v && ((cpu.mode == MODE_S && !henvcfg->cbcfe) || (cpu.mode == MODE_U && !(henvcfg->cbcfe && senvcfg->cbcfe)))){
-    longjmp_exception(EX_VI);
-  }
-
   cbo_clean_mmu(s);
 }
