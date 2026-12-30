@@ -281,22 +281,37 @@ static inline int macc_reg_index(int reg) {
 }
 
 #define def_auto_vectorized_int8_mmacc(name, lhs_type, rhs_type) \
-static void name( \
+static void name##_impl( \
   int acc_idx, int ts1, int ts2, \
-  uint64_t tile_m, uint64_t tile_n, uint64_t tile_k, bool saturation \
+  uint64_t tile_m, uint64_t tile_n, uint64_t tile_k, bool saturation, bool full_row \
 ) { \
+  const bool lhs_signed = (lhs_type)-1 < 0; \
+  const bool rhs_signed = (rhs_type)-1 < 0; \
+  const bool adjust = full_row && (lhs_signed == rhs_signed); \
   for (uint64_t i = 0; i < tile_m; i++) { \
     const lhs_type *restrict lhs_row = \
       (const lhs_type *)cpu.mtr[ts1][i]._8; \
     uint32_t *restrict dest_row = cpu.macc[acc_idx][i]._32; \
+    uint32_t correction = 0; \
+    if (adjust) { \
+      int32_t row_sum = 0; \
+      for (uint64_t k = 0; k < tile_k; k++) { \
+        row_sum += lhs_row[k]; \
+      } \
+      correction = row_sum * (rhs_signed ? -128 : 128); \
+    } \
     for (uint64_t j = 0; j < tile_n; j++) { \
       const rhs_type *restrict rhs_row = \
         (const rhs_type *)cpu.mtr[ts2][j]._8; \
-      uint32_t acc = dest_row[j]; \
+      uint32_t acc = dest_row[j] + correction; \
       uint32_t bound = tile_k * (UINT8_MAX * UINT8_MAX); \
       bool check = saturation && acc - (uint32_t)INT32_MIN - bound > UINT32_MAX - 2 * bound; \
       for (uint64_t k = 0; k < tile_k; k++) { \
-        int32_t product = (int32_t)lhs_row[k] * (int32_t)rhs_row[k]; \
+        int32_t rhs = rhs_row[k]; \
+        if (adjust) { \
+          rhs = rhs_signed ? (uint8_t)(rhs ^ 0x80) : (int8_t)(rhs ^ 0x80); \
+        } \
+        int32_t product = (int32_t)lhs_row[k] * rhs; \
         int32_t sum; \
         if (check && __builtin_add_overflow((int32_t)acc, product, &sum)) { \
           acc = INT32_MAX + (acc >> 31); \
@@ -307,6 +322,16 @@ static void name( \
       } \
       dest_row[j] = acc; \
     } \
+  } \
+} \
+static void name( \
+  int acc_idx, int ts1, int ts2, \
+  uint64_t tile_m, uint64_t tile_n, uint64_t tile_k, bool saturation \
+) { \
+  if (!saturation && tile_k == TRENUM8 && tile_n >= 4) { \
+    name##_impl(acc_idx, ts1, ts2, tile_m, tile_n, TRENUM8, false, true); \
+  } else { \
+    name##_impl(acc_idx, ts1, ts2, tile_m, tile_n, tile_k, saturation, false); \
   } \
 }
 
