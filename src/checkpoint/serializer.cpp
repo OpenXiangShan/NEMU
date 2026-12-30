@@ -443,8 +443,11 @@ void Serializer::serializeRegs(uint8_t* serialize_base_addr) {
   mstatus_t *mstatus_prepare=(mstatus_t *)&csrCpt[0x300];
   mstatus_prepare->mpie=mstatus_prepare->mie;
   mstatus_prepare->mie=0;
+  // The Alpha restorer returns via MRET alone, so SIE and SPIE are live.
+#ifndef CONFIG_LIBCHECKPOINT_ALPHA_RESTORER
   mstatus_prepare->spie=mstatus_prepare->sie;
   mstatus_prepare->sie=0;
+#endif
   mstatus_prepare->mpp=cpu.mode;
 #ifdef CONFIG_RV_CFI
   // ELP is internal state. Save it through the architectural return slot so
