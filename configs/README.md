@@ -95,6 +95,10 @@ make riscv64-xs-ref_defconfig
 make -j"$(nproc)"
 ```
 
+Build the standalone NHV50 machine with `make riscv64-nhv50_defconfig`.
+It uses a 16550 UART at 0x310b0000, a 10 MHz RTC for a modeled
+100 MHz hart and writable performance counters for firmware discovery.
+
 For example, the V2 REF target lists:
 
 ```
