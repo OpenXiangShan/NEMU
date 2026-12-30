@@ -405,7 +405,7 @@ void Serializer::serializeRegs(uint8_t* serialize_base_addr) {
     }
   }
   Log("Writing Vector registers to checkpoint memory @[0x%x, 0x%x) [0x%x, 0x%x)",
-      FLOAT_REG_CPT_ADDR, FLOAT_REG_CPT_ADDR + 32 * 8,
+      VECTOR_REG_CPT_ADDR, VECTOR_REG_CPT_ADDR + 32 * 8 * VENUM64,
       vector_reg_cpt_addr, vector_reg_cpt_addr + 32 * 8 * VENUM64
       );
 #endif // CONFIG_RVV
@@ -439,12 +439,10 @@ void Serializer::serializeRegs(uint8_t* serialize_base_addr) {
     }
   }
 
-  //prepare mstatus
+  // The restorer returns with MRET, which leaves SIE and SPIE unchanged.
   mstatus_t *mstatus_prepare=(mstatus_t *)&csrCpt[0x300];
   mstatus_prepare->mpie=mstatus_prepare->mie;
   mstatus_prepare->mie=0;
-  mstatus_prepare->spie=mstatus_prepare->sie;
-  mstatus_prepare->sie=0;
   mstatus_prepare->mpp=cpu.mode;
 #ifdef CONFIG_RV_CFI
   // ELP is internal state. Save it through the architectural return slot so
