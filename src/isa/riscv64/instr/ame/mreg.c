@@ -23,12 +23,15 @@
 #endif
 #include "isa.h"
 
-_Static_assert(CONFIG_RV_AME_TLEN % CONFIG_RV_AME_TRLEN == 0,
-               "TLEN must be divisible by TRLEN");
-_Static_assert(CONFIG_RV_AME_TRLEN % 64 == 0,
-               "TRLEN must be a multiple of 64");
-_Static_assert((CONFIG_RV_AME_TLEN / CONFIG_RV_AME_TRLEN) * CONFIG_RV_AME_MLEN % 64 == 0,
-               "ARLEN must be a multiple of 64");
+_Static_assert(IS_POW_OF_2(TLEN), "TLEN must be a power of two");
+_Static_assert(IS_POW_OF_2(TRLEN), "TRLEN must be a power of two");
+_Static_assert(IS_POW_OF_2(MELEN), "MELEN must be a power of two");
+_Static_assert(TLEN % TRLEN == 0, "TLEN must be divisible by TRLEN");
+_Static_assert(TRLEN % 64 == 0, "TRLEN must be a multiple of 64");
+_Static_assert(ARLEN % 64 == 0, "ARLEN must be a multiple of 64");
+_Static_assert(ARLEN <= (1 << 16), "ARLEN must not exceed 2^16 bits");
+_Static_assert(ROWNUM * ROWNUM <= (1 << 24) / MELEN,
+               "ALEN must not exceed 2^24 bits");
 _Static_assert(CONFIG_RV_AME_MSYNC == 8 ||
                CONFIG_RV_AME_MSYNC == 16 ||
                CONFIG_RV_AME_MSYNC == 32,
