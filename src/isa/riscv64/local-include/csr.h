@@ -34,6 +34,7 @@
 #define CUSTOM_CSR_SLVPREDCTL 0x5c2
 #define CUSTOM_CSR_SMBLOCKCTL 0x5c3
 #define CUSTOM_CSR_SRNCTL     0x5c4
+#define CUSTOM_CSR_STSOCTL    0x5e6
 #define CUSTOM_CSR_MCOREPWR   0xbc0
 #define CUSTOM_CSR_MFLUSHPWR  0xbc1
 #define CUSTOM_CSR_MBMC       0xbC2
@@ -43,6 +44,7 @@
 #define CUSTOM_CSR_SLVPREDCTL_WMASK 0x1ff
 #define CUSTOM_CSR_SMBLOCKCTL_WMASK 0x1ffffffffULL
 #define CUSTOM_CSR_SRNCTL_WMASK     0x15
+#define CUSTOM_CSR_STSOCTL_WMASK    0x1
 #define CUSTOM_CSR_MCOREPWR_WMASK   0x1
 #define CUSTOM_CSR_MFLUSHPWR_WMASK  0x1
 
@@ -212,7 +214,8 @@
   f(sbpctl  ,   0x5c0) \
   f(spfctl  ,   0x5c1) \
   f(slvpredctl, 0x5c2) \
-  f(smblockctl, 0x5c3)
+  f(smblockctl, 0x5c3) \
+  f(stsoctl,    0x5e6)
 
 #define CSRS_S_CUSTOM_1(f) \
   CSRS_S_XIANGSHAN_CTRL(f)
@@ -1353,6 +1356,10 @@ CSR_STRUCT_START(srnctl)
   uint64_t high_density_rob_compression_enable : 1;  // [4]
 CSR_STRUCT_END(srnctl)
 #endif
+
+CSR_STRUCT_START(stsoctl)
+  uint64_t tso_enable : 1; // [0] Enable total-store-order mode.
+CSR_STRUCT_END(stsoctl)
 
 CSR_STRUCT_START(sbpctl)
   uint64_t ubtb_enable : 1; // [0]
