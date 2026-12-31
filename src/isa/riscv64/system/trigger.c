@@ -7,6 +7,9 @@
 
 #ifdef CONFIG_RV_SDTRIG
 
+// Set while replaying a trap in the difftest reference (see isa_difftest_raise_intr).
+bool difftest_in_raise_intr = false;
+
 trig_action_t trigger_action = TRIG_ACTION_NONE;
 word_t triggered_tval;
 
@@ -293,7 +296,9 @@ trig_action_t check_triggers_itrigger(TriggerModule* TM, uint64_t cause) {
   if (cpu.debug_mode)
     return TRIG_ACTION_NONE;
 #endif
-  if (!trigger_reentrancy_check()) return TRIG_ACTION_NONE;
+  // During difftest trap replay the trap has not been raised yet; reentrancy
+  // is checked in trigger_handler() using the post-trap handler state.
+  if (!difftest_in_raise_intr && !trigger_reentrancy_check()) return TRIG_ACTION_NONE;
   for (int i = 0; i < CONFIG_TRIGGER_NUM; i++) {
     if (TM->triggers[i].tdata1.common.type != TRIG_TYPE_ITRIG) {
       continue;
@@ -460,6 +465,16 @@ void trigger_handler(const trig_type_t type, const trig_action_t action, word_t 
           if (!trigger_reentrancy_check()) {
             break;
           }
+#ifdef CONFIG_RV_SMRNMI
+          // A breakpoint taken on entry to an RNMI handler (NMIE=0) is an
+          // unexpected trap: the hart enters the critical-error state.
+          // The difftest reference must mirror that instead of longjmp'ing
+          // without an execution context.
+          if (difftest_in_raise_intr && !mnstatus->nmie) {
+            IFDEF(CONFIG_RV_SMDBLTRP, cpu.critical_error = true);
+            return;
+          }
+#endif
         {
           extern Decode *prev_s;
           prev_s->pc = cpu.pc;

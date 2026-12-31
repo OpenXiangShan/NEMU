@@ -237,6 +237,11 @@ bool difftest_raise_critical_error() {
 #endif
 
 void difftest_exec(uint64_t n) {
+  // Once the reference has entered the critical-error state it must not
+  // execute further instructions; the DUT is also halted.
+#ifdef CONFIG_RV_SMDBLTRP
+  if (cpu.critical_error) return;
+#endif
   // FAST advances continuously; state copies remain explicit caller requests.
   if (ISNDEF(CONFIG_FAST_REF) || ref_is_fast() || n <= 1) {
     cpu_exec(n);
