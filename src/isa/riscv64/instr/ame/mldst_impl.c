@@ -197,7 +197,11 @@ void mld(Decode *s, bool is_trans, char m_name) {
   }
 
   check_size(s, rmax_mreg, cmax_mreg, m_name, msew);
-  if (!rmax_mreg || !cmax_mreg) return;
+  if (!rmax_mreg || !cmax_mreg) {
+    // XSAI marks every retired matrix load dirty, even for an empty tile.
+    mp_set_dirty();
+    return;
+  }
   exec_mld(s, reg_l(s->src1.reg), row_byte_stride, td,
     (int)rmax_mreg, (int)cmax_mreg, msew, is_trans, m_name);
 }
@@ -283,6 +287,7 @@ void scale_ldst(Decode *s, bool is_b, bool transpose, bool store) {
     rows = r;
     groups = (k + group - 1) / group;
   }
+  if (!store) mp_set_dirty();
   if (!rows || !groups) return;
   char m_name = is_b ? 'b' : 'a';
   if (store) {
@@ -292,7 +297,6 @@ void scale_ldst(Decode *s, bool is_b, bool transpose, bool store) {
     mstore_queue_emplace(base, stride, rows, groups, MSEW_SCALE, transpose);
 #endif
   } else {
-    mp_set_dirty();
     rtl_lmm(s, &base, &stride, rows, groups, MSEW_SCALE, transpose,
       MMU_TRANSLATE, m_name, reg);
   }
