@@ -197,6 +197,7 @@ void mld(Decode *s, bool is_trans, char m_name) {
   }
 
   check_size(s, rmax_mreg, cmax_mreg, m_name, msew);
+  if (!rmax_mreg || !cmax_mreg) return;
   exec_mld(s, reg_l(s->src1.reg), row_byte_stride, td,
     (int)rmax_mreg, (int)cmax_mreg, msew, is_trans, m_name);
 }
@@ -238,6 +239,7 @@ void mst(Decode *s, bool is_trans, char m_name) {
   }
 
   check_size(s, rmax_mreg, cmax_mreg, m_name, msew);
+  if (!rmax_mreg || !cmax_mreg) return;
   exec_mst(s, reg_l(s->src1.reg), row_byte_stride, ts3,
     (int)rmax_mreg, (int)cmax_mreg, msew, is_trans, m_name);
 }
