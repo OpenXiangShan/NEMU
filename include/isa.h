@@ -101,6 +101,7 @@ bool isa_mpt_check_permission(paddr_t addr, int len, int type, int out_mode);
 vaddr_t raise_intr(word_t NO, vaddr_t epc);
 #define INTR_EMPTY ((word_t)-1)
 word_t isa_query_intr();
+bool isa_query_intr_pending();
 
 // difftest
   // for dut
