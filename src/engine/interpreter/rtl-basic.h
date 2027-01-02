@@ -127,7 +127,8 @@ static inline def_rtl(lm, rtlreg_t *dest, const rtlreg_t* addr,
 #ifdef CONFIG_AME_MEM_ACCESS_CHECK
   uint64_t load_addr = *addr + offset;
   extern bool mstore_queue_check_addr_conflict(uint64_t addr, int len);
-  if (mstore_queue_check_addr_conflict(load_addr, len)) {
+  vaddr_t effective_load_addr = get_effective_address(load_addr, MEM_TYPE_READ);
+  if (mstore_queue_check_addr_conflict(effective_load_addr, len)) {
     Log("UB: Load address 0x%lx (len=%d) conflicts with pending matrix store", load_addr, len);
   }
 #endif
@@ -184,7 +185,8 @@ static inline def_rtl(lms, rtlreg_t *dest, const rtlreg_t* addr,
 #ifdef CONFIG_AME_MEM_ACCESS_CHECK
   uint64_t load_addr = *addr + offset;
   extern bool mstore_queue_check_addr_conflict(uint64_t addr, int len);
-  if (mstore_queue_check_addr_conflict(load_addr, len)) {
+  vaddr_t effective_load_addr = get_effective_address(load_addr, MEM_TYPE_READ);
+  if (mstore_queue_check_addr_conflict(effective_load_addr, len)) {
     Log("UB: Load address 0x%lx (len=%d) conflicts with pending matrix store", load_addr, len);
   }
 #endif

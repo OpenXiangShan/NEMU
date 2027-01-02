@@ -330,7 +330,8 @@ void vld(Decode *s, int mode, int mmu_mode) {
 
 #ifdef CONFIG_AME_MEM_ACCESS_CHECK
       mstore_queue_check_vec_addr_conflict(
-          start_addr, masks + vstart->val * s->v_width,
+          get_effective_address(start_addr, MEM_TYPE_READ),
+          masks + vstart->val * s->v_width,
           vl_val - vstart->val, s->v_width);
 #endif
 
@@ -1041,7 +1042,8 @@ void vldff(Decode *s, int mode, int mmu_mode) {
 
 #ifdef CONFIG_AME_MEM_ACCESS_CHECK
         mstore_queue_check_vec_addr_conflict(
-            start_addr, masks + vstart->val * s->v_width,
+            get_effective_address(start_addr, MEM_TYPE_READ),
+            masks + vstart->val * s->v_width,
             vl_val - vstart->val, s->v_width);
 #endif
 
