@@ -1,0 +1,8 @@
+# layer: riscv64/nanhu.config
+# layer: fragments/difftest/ref-share.config
+# layer: riscv64/nhv50.config
+
+CONFIG_GUIDED_TVAL=y
+# CONFIG_HAS_PLIC is not set
+# CONFIG_DIFFTEST_CHECK_VCSR is not set
+# CONFIG_DIFFTEST_STORE_COMMIT is not set
