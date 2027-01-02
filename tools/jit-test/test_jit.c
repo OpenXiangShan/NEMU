@@ -22,7 +22,9 @@
  *   4. 4 KiB & 2 MiB sibling-offset superpage sfence.vma selective invalidation
  *   5. satp context-switch isolation without sfence.vma
  *   6. M->S mret & RVH VS->VU sret privilege isolation
- *   7. fork() after hot Sv39 JIT warmup (parent & child bit-exact state + store hash) */
+ *   7. RVH HLV.W/HSV.W vs HS-mode ordinary satp HostTLB isolation (both orders)
+ *   8. RVV RAM fast path + batched store hash + mid-run jit_run_pool invalidation
+ *   9. fork() after hot Sv39 JIT warmup (parent & child bit-exact state + store hash) */
 
 #define _GNU_SOURCE
 #include <assert.h>
@@ -99,6 +101,12 @@ static inline uint32_t j_type(int32_t off, uint32_t rd) {
 #define INSN_SRET         0x10200073u
 #define INSN_FENCE_I      0x0000100fu
 #define INSN_SFENCE_VMA(rs1, rs2) r_type(0x09, (rs2), (rs1), 0, 0, 0x73)
+#define INSN_HLV_W(d,s)   r_type(0x34, 0, (s), 4, (d), 0x73)
+#define INSN_HSV_W(v,s)   r_type(0x35, (v), (s), 4, 0, 0x73)
+#define INSN_VSETIVLI(d,uimm,zimm) ((3u << 30) | (((zimm) & 0x3ffu) << 20) | (((uimm) & 0x1fu) << 15) | (7u << 12) | ((d) << 7) | 0x57u)
+#define INSN_VLE32_V(vd,rs1)       ((1u << 25) | ((rs1) << 15) | (6u << 12) | ((vd) << 7) | 0x07u)
+#define INSN_VSE32_V(vs3,rs1)      ((1u << 25) | ((rs1) << 15) | (6u << 12) | ((vs3) << 7) | 0x27u)
+#define INSN_VADD_VV(vd,vs2,vs1)   ((1u << 25) | ((vs2) << 20) | ((vs1) << 15) | ((vd) << 7) | 0x57u)
 
 #define CSR_FCSR      0x003
 #define CSR_SSTATUS   0x100
@@ -135,6 +143,7 @@ typedef struct {
   void (*init)(int port);
   void (*memcpy_fn)(uint64_t addr, void *buf, size_t n, bool dir);
   void (*regcpy)(void *dut, bool dir);
+  void (*csrcpy)(void *dut, bool dir);
   void (*exec)(uint64_t n);
   void (*set_jit)(bool enabled);
   void (*jit_stats)(uint64_t *dest);
@@ -171,6 +180,7 @@ static NemuApi load_nemu(const char *so_path, bool jit_enabled) {
   a.init = dlsym(a.handle, "difftest_init");
   a.memcpy_fn = dlsym(a.handle, "difftest_memcpy");
   a.regcpy = dlsym(a.handle, "difftest_regcpy");
+  a.csrcpy = dlsym(a.handle, "difftest_csrcpy");
   a.exec = dlsym(a.handle, "difftest_exec");
   a.set_jit = dlsym(a.handle, "difftest_set_jit_enabled");
   a.jit_stats = dlsym(a.handle, "difftest_jit_get_stats");
@@ -609,7 +619,153 @@ static void scen_priv_mret_and_vsret(const NemuApi *api, uint64_t *wa, size_t *w
   exec_steps(api, 2000);
 }
 
-/* 7. Fork-after-JIT-warmup safety in Sv39 S-mode (with hot JIT-TLB + store hash) */
+/* 7. RVH HLV.W/HSV.W vs ordinary HS-mode satp HostTLB isolation (both orders) */
+static void scen_rvh_hlv_hsv_isolation(const NemuApi *api, uint64_t *wa, size_t *ww) {
+  const uint64_t s_main = RAM_BASE + 0x20000;
+  const uint64_t va1 = RAM_BASE + 0x30000, va2 = RAM_BASE + 0x31000;
+  const uint64_t pa_h1 = RAM_BASE + 0x30000, pa_h2 = RAM_BASE + 0x31000;
+  const uint64_t pa_g1 = RAM_BASE + 0x32000, pa_g2 = RAM_BASE + 0x33000;
+  const uint64_t ptH_r = RAM_BASE + 0x10000, ptH_1 = RAM_BASE + 0x11000, ptH_0 = RAM_BASE + 0x12000;
+  const uint64_t ptV_r = RAM_BASE + 0x14000, ptV_1 = RAM_BASE + 0x15000, ptV_0 = RAM_BASE + 0x16000;
+
+  uint64_t l2[512] = {0}, l1[512] = {0}, l0[512] = {0};
+  l2[(s_main >> 30) & 0x1ffu] = make_pte(ptH_1, PTE_V);
+  l1[(s_main >> 21) & 0x1ffu] = make_pte(ptH_0, PTE_V);
+  l0[(s_main >> 12) & 0x1ffu] = make_pte(s_main, PTE_RWX);
+  l0[(va1    >> 12) & 0x1ffu] = make_pte(pa_h1,  PTE_RWX);
+  l0[(va2    >> 12) & 0x1ffu] = make_pte(pa_h2,  PTE_RWX);
+  api->memcpy_fn(ptH_r, l2, sizeof(l2), DIFFTEST_TO_REF);
+  api->memcpy_fn(ptH_1, l1, sizeof(l1), DIFFTEST_TO_REF);
+  api->memcpy_fn(ptH_0, l0, sizeof(l0), DIFFTEST_TO_REF);
+
+  memset(l2, 0, sizeof(l2)); memset(l1, 0, sizeof(l1)); memset(l0, 0, sizeof(l0));
+  l2[(va1 >> 30) & 0x1ffu] = make_pte(ptV_1, PTE_V);
+  l1[(va1 >> 21) & 0x1ffu] = make_pte(ptV_0, PTE_V);
+  l0[(va1 >> 12) & 0x1ffu] = make_pte(pa_g1, PTE_RWX);
+  l0[(va2 >> 12) & 0x1ffu] = make_pte(pa_g2, PTE_RWX);
+  api->memcpy_fn(ptV_r, l2, sizeof(l2), DIFFTEST_TO_REF);
+  api->memcpy_fn(ptV_1, l1, sizeof(l1), DIFFTEST_TO_REF);
+  api->memcpy_fn(ptV_0, l0, sizeof(l0), DIFFTEST_TO_REF);
+
+  uint32_t v_h1 = 0x11, v_g1 = 0x22, v_h2 = 0x33, v_g2 = 0x44;
+  api->memcpy_fn(pa_h1, &v_h1, 4, DIFFTEST_TO_REF);
+  api->memcpy_fn(pa_g1, &v_g1, 4, DIFFTEST_TO_REF);
+  api->memcpy_fn(pa_h2, &v_h2, 4, DIFFTEST_TO_REF);
+  api->memcpy_fn(pa_g2, &v_g2, 4, DIFFTEST_TO_REF);
+
+  uint64_t satpH = (UINT64_C(8) << 60) | (ptH_r >> 12);
+  uint64_t vsatpV = (UINT64_C(8) << 60) | (ptV_r >> 12);
+  write_mboot_sv39(api, satpH, s_main, 0, 0, 0, false);
+
+  uint32_t sc[96];
+  size_t sn = 0;
+  sn += emit_li64(sc + sn, 5, vsatpV);      sc[sn++] = INSN_CSRRW(0, CSR_VSATP, 5);
+  sc[sn++] = INSN_CSRRW(0, CSR_HGATP, 0);
+  sn += emit_li64(sc + sn, 5, (1ULL << 8)); sc[sn++] = INSN_CSRRW(0, CSR_HSTATUS, 5); /* SPVP=1 */
+  sn += emit_li64(sc + sn, 5, va1);
+  sn += emit_li64(sc + sn, 6, va2);
+  sc[sn++] = INSN_ADDI(13, 0, 0x55);
+  sc[sn++] = INSN_ADDI(17, 0, 0x66);
+  sc[sn++] = INSN_ADDI(8, 0, 12);
+  size_t loop = sn;
+  /* Order A: ordinary load warms HostTLB, then HLV/HSV must still translate via vsatp */
+  sc[sn++] = INSN_LW(11, 5, 0);
+  sc[sn++] = INSN_HLV_W(12, 5);
+  sc[sn++] = INSN_HSV_W(13, 5);
+  sc[sn++] = INSN_LW(14, 5, 0);
+  /* Order B: HLV executes first and must not populate HS HostTLB for subsequent LW/SW */
+  sc[sn++] = INSN_HLV_W(15, 6);
+  sc[sn++] = INSN_LW(16, 6, 0);
+  sc[sn++] = INSN_SW(17, 6, 0);
+  sc[sn++] = INSN_HLV_W(18, 6);
+  sc[sn++] = INSN_ADD(10, 10, 11); sc[sn++] = INSN_ADD(10, 10, 12);
+  sc[sn++] = INSN_ADD(10, 10, 14); sc[sn++] = INSN_ADD(10, 10, 15);
+  sc[sn++] = INSN_ADD(10, 10, 16); sc[sn++] = INSN_ADD(10, 10, 18);
+  sc[sn++] = INSN_ADDI(8, 8, -1);
+  { int32_t off = (int32_t)((loop - sn) * 4); sc[sn++] = INSN_BNE(8, 0, off); }
+  sc[sn++] = INSN_JAL(0, 0);
+  api->memcpy_fn(s_main, sc, sn * 4, DIFFTEST_TO_REF);
+
+  *wa = pa_h1;
+  *ww = 2;
+  exec_steps(api, 1000);
+}
+
+/* 8. RVV RAM fast path + batched store hash + mid-run jit_run_pool + csrcpy satp switch */
+static void scen_rvv_run_and_csrcpy_inval(const NemuApi *api, uint64_t *wa, size_t *ww) {
+  const uint64_t ptA_r = RAM_BASE + 0x10000, ptA_1 = RAM_BASE + 0x11000, ptA_0 = RAM_BASE + 0x12000;
+  const uint64_t ptB_r = RAM_BASE + 0x14000, ptB_1 = RAM_BASE + 0x15000, ptB_0 = RAM_BASE + 0x16000;
+  const uint64_t s_main = RAM_BASE + 0x20000;
+  const uint64_t buf_a = RAM_BASE + 0x21000, buf_b = RAM_BASE + 0x22000, buf_a2 = RAM_BASE + 0x23000;
+
+  setup_sv39_4k(api, ptA_r, ptA_1, ptA_0, s_main, s_main, 4, PTE_RWX);
+  uint64_t l2[512] = {0}, l1[512] = {0}, l0[512] = {0};
+  l2[(s_main >> 30) & 0x1ffu] = make_pte(ptB_1, PTE_V);
+  l1[(s_main >> 21) & 0x1ffu] = make_pte(ptB_0, PTE_V);
+  l0[(s_main >> 12) & 0x1ffu] = make_pte(s_main, PTE_RWX);
+  l0[(buf_a  >> 12) & 0x1ffu] = make_pte(buf_a2, PTE_RWX);
+  l0[(buf_b  >> 12) & 0x1ffu] = make_pte(buf_b,  PTE_RWX);
+  api->memcpy_fn(ptB_r, l2, sizeof(l2), DIFFTEST_TO_REF);
+  api->memcpy_fn(ptB_1, l1, sizeof(l1), DIFFTEST_TO_REF);
+  api->memcpy_fn(ptB_0, l0, sizeof(l0), DIFFTEST_TO_REF);
+
+  uint64_t satpA = (UINT64_C(8) << 60) | (UINT64_C(1) << 44) | (ptA_r >> 12);
+  uint64_t satpB = (UINT64_C(8) << 60) | (UINT64_C(2) << 44) | (ptB_r >> 12);
+  write_mboot_sv39(api, satpA, s_main, 0, 0, 0, false);
+
+  uint32_t init_a[4]  = { 1, 2, 3, 4 };
+  uint32_t init_b[4]  = { 10, 20, 30, 40 };
+  uint32_t init_a2[4] = { 100, 200, 300, 400 };
+  api->memcpy_fn(buf_a,  init_a,  sizeof(init_a),  DIFFTEST_TO_REF);
+  api->memcpy_fn(buf_b,  init_b,  sizeof(init_b),  DIFFTEST_TO_REF);
+  api->memcpy_fn(buf_a2, init_a2, sizeof(init_a2), DIFFTEST_TO_REF);
+
+  uint32_t sc[64];
+  size_t sn = 0;
+  sn += emit_li64(sc + sn, 5, (1ULL << 9)); /* mstatus.VS = Initial */
+  sc[sn++] = INSN_CSRRS(0, CSR_SSTATUS, 5);
+  sc[sn++] = INSN_VSETIVLI(0, 4, 0xd0);     /* vl=4, e32, m1, ta, ma */
+  sn += emit_li64(sc + sn, 5, buf_a);
+  sn += emit_li64(sc + sn, 6, buf_b);
+  sc[sn++] = INSN_ADDI(8, 0, 40);
+  size_t loop = sn;
+  sc[sn++] = INSN_ADDI(9, 9, 1);            /* 2-insn scalar JIT entry before RVV run */
+  sc[sn++] = INSN_ADDI(9, 9, 1);
+  sc[sn++] = INSN_VLE32_V(1, 5);
+  sc[sn++] = INSN_VLE32_V(2, 6);
+  size_t patch_idx = sn;
+  sc[sn++] = INSN_VADD_VV(3, 1, 2);         /* mid-run stop PC */
+  sc[sn++] = INSN_VSE32_V(3, 5);
+  sc[sn++] = INSN_ADDI(8, 8, -1);
+  { int32_t off = (int32_t)((loop - sn) * 4); sc[sn++] = INSN_BNE(8, 0, off); }
+  sc[sn++] = INSN_LW(11, 5, 0); sc[sn++] = INSN_LW(12, 5, 4);
+  sc[sn++] = INSN_LW(13, 5, 8); sc[sn++] = INSN_LW(14, 5, 12);
+  sc[sn++] = INSN_ADD(10, 11, 12); sc[sn++] = INSN_ADD(10, 10, 13); sc[sn++] = INSN_ADD(10, 10, 14);
+  sc[sn++] = INSN_JAL(0, 0);
+  api->memcpy_fn(s_main, sc, sn * 4, DIFFTEST_TO_REF);
+
+  /* Warm up JIT scalar loop + jit_run_pool (25+ iters), then stop mid-slice at patch_pc. */
+  const uint64_t patch_pc = s_main + patch_idx * 4;
+  exec_steps(api, 220);
+  for (int i = 0; i < 32 && api->get_pc() != patch_pc; ++i) {
+    exec_steps(api, 1);
+  }
+  assert(api->get_pc() == patch_pc);
+
+  /* Switch satp mid-slice via difftest_csrcpy at the exact same PC; flushes JIT + HostTLB. */
+  if (api->csrcpy) {
+    uint64_t csrs[4096];
+    api->csrcpy(csrs, DIFFTEST_TO_DUT);
+    csrs[CSR_SATP] = satpB;
+    api->csrcpy(csrs, DIFFTEST_TO_REF);
+  }
+
+  *wa = buf_a2;
+  *ww = 2;
+  exec_steps(api, 400);
+}
+
+/* 9. Fork-after-JIT-warmup safety in Sv39 S-mode (with hot JIT-TLB + store hash) */
 static void test_fork_after_warmup(const char *so_path) {
   TestOutcome ref = run_in_child(so_path, false, scen_sv39_mem_and_faults);
   int fds[2];
@@ -671,8 +827,10 @@ int main(int argc, char **argv) {
     { "scalar_fp_and_fs_off",  scen_scalar_fp_and_fs_off,  20, 2    },
     { "smc_fence_i",           scen_smc_fence_i,           10, 1050 },
     { "sfence_4k_and_2m",      scen_sfence_4k_and_2m,      10, 286  },
-    { "satp_switch_isolation", scen_satp_switch_isolation, 10, 1070 },
-    { "priv_mret_and_vsret",   scen_priv_mret_and_vsret,   10, 1183 },
+    { "satp_switch_isolation",    scen_satp_switch_isolation,    10, 1070 },
+    { "priv_mret_and_vsret",      scen_priv_mret_and_vsret,      10, 1183 },
+    { "rvh_hlv_hsv_isolation",    scen_rvh_hlv_hsv_isolation,    10, 4182 },
+    { "rvv_run_and_csrcpy_inval", scen_rvv_run_and_csrcpy_inval, 10, 4010 },
   };
   for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); ++i) {
     TestOutcome off = run_in_child(so, false, tests[i].fn);
@@ -681,6 +839,6 @@ int main(int argc, char **argv) {
     assert(on.gpr[tests[i].reg] == tests[i].want);
   }
   test_fork_after_warmup(so);
-  printf("ALL 8/8 DIFFERENTIAL JIT BOUNDARY TESTS PASSED\n");
+  printf("ALL 10/10 DIFFERENTIAL JIT BOUNDARY TESTS PASSED\n");
   return 0;
 }

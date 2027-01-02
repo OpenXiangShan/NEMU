@@ -15,6 +15,7 @@
 
 #include <cpu/decode.h>
 #include <cpu/cpu.h>
+#include <cpu/jit.h>
 
 #if defined(CONFIG_PERF_OPT) || defined(CONFIG_PERF_OPT_SHARE)
 
@@ -148,7 +149,63 @@ static void tcache_bb_fetch(Decode *_this, int is_taken, vaddr_t jpc) {
 
 static Decode ex = {};
 
+#ifdef CONFIG_RISCV_JIT
+#define JIT_ICACHE_SIZE 4096u
+#define JIT_ICACHE_MASK (JIT_ICACHE_SIZE - 1u)
+#define JIT_RUN_POOL_SIZE 8192u
+#define JIT_RUN_MAX_LEN 32u
+typedef struct {
+  vaddr_t pc;
+  uint64_t ctx_space;
+  uint32_t gen;
+  uint8_t decode_state;
+  bool is_multi_neg;
+  Decode *run;
+  Decode pair[2];
+} JitInterpSlot;
+
+static inline bool jit_run_instr_safe(uint32_t insn) {
+  /* Restrict pre-decoded runs to pure RVV data/compute instructions (never CSR,
+   * vsetvl*, fence, or system ops) so earlier instructions cannot mutate
+   * decode-time state (mstatus.FS/VS/MPRV, satp, vtype). */
+  uint32_t op = insn & 0x7fu;
+  uint32_t f3 = (insn >> 12) & 0x7u;
+  if (op == 0x07u || op == 0x27u) return (f3 == 0u || f3 >= 5u);
+  if (op == 0x57u) return f3 != 7u;
+  return false;
+}
+static JitInterpSlot jit_icache[JIT_ICACHE_SIZE];
+static Decode jit_run_pool[JIT_RUN_POOL_SIZE];
+static unsigned jit_run_used = 0;
+static uint32_t jit_icache_gen = 1;
+
+void tcache_invalidate_jit_icache(void) {
+  jit_run_used = 0;
+  if (unlikely(++jit_icache_gen == 0)) {
+    memset(jit_icache, 0, sizeof(jit_icache));
+    jit_icache_gen = 1;
+  }
+}
+
+bool tcache_in_jit_icache(const Decode *s) {
+  return ((uintptr_t)s - (uintptr_t)jit_icache) < sizeof(jit_icache) ||
+         ((uintptr_t)s - (uintptr_t)jit_run_pool) < sizeof(jit_run_pool);
+}
+
+bool tcache_is_jit_icache_next(const Decode *s) {
+  return tcache_in_jit_icache(s) && s->EHelper == g_exec_nemu_decode;
+}
+
+void tcache_mark_jit_icache_multi_neg(const Decode *s) {
+  uintptr_t off = (uintptr_t)s - (uintptr_t)jit_icache;
+  if (off < sizeof(jit_icache)) {
+    jit_icache[off / sizeof(JitInterpSlot)].is_multi_neg = true;
+  }
+}
+#endif
+
 void tcache_flush() {
+  IFDEF(CONFIG_RISCV_JIT, tcache_invalidate_jit_icache());
   tc_idx = 0;
   bb_idx = 0;
   memset(bb_list, -1, sizeof(bb_list));
@@ -263,7 +320,7 @@ static bool tcache_bb_has_headroom(int need) {
   return p != NULL;
 }
 
-Decode *tcache_enter_pc(vaddr_t pc) {
+Decode *tcache_park_pc(vaddr_t pc) {
   if (bb_now != NULL) {
     tc_idx = (int)(bb_now - tcache_pool);
     bb_now = bb_now_record = NULL;
@@ -284,6 +341,105 @@ Decode *tcache_enter_pc(vaddr_t pc) {
   }
   tcache_handle_exception(pc);
   return ex.tnext;
+}
+
+Decode *tcache_enter_pc(vaddr_t pc) {
+  if (unlikely(MUXDEF(CONFIG_RVH, cpu.v, false) || cpu.mode >= MODE_M)) {
+    return tcache_park_pc(pc);
+  }
+  if (bb_now != NULL) {
+    tc_idx = (int)(bb_now - tcache_pool);
+    bb_now = bb_now_record = NULL;
+  }
+  if (ex.tnext != NULL &&
+      (uintptr_t)ex.tnext - (uintptr_t)tcache_bb_pool < sizeof(tcache_bb_pool)) {
+    tcache_bb_free(ex.tnext);
+    ex.tnext = NULL;
+  }
+  uint64_t space = jit_ctx_space_fast();
+  uint8_t decode_state = jit_ctx_decode_state();
+  JitInterpSlot *slot = &jit_icache[(pc >> 1) & JIT_ICACHE_MASK];
+  if (likely(slot->gen == jit_icache_gen && slot->pc == pc &&
+             slot->ctx_space == space && slot->decode_state == decode_state)) {
+    if (unlikely(slot->is_multi_neg && slot->run == &slot->pair[0])) {
+      slot->is_multi_neg = false;
+      /* Build a cached slice of consecutive pure-RVV JIT_NEGATIVE INSTR_TYPE_N
+       * instructions, stopping immediately at the first non-RVV/JIT-able PC or
+       * page boundary. */
+      if ((decode_state & 8u) != 0 &&
+          jit_run_instr_safe(slot->pair[0].isa.instr.val) &&
+          jit_run_used + JIT_RUN_MAX_LEN + 1u <= JIT_RUN_POOL_SIZE) {
+        Decode *base = &jit_run_pool[jit_run_used];
+        base[0] = slot->pair[0];
+        base[0].idx_in_bb = 1;
+        volatile unsigned len = 1;
+        volatile vaddr_t cur = base[0].snpc;
+        vaddr_t page = pc & ~(vaddr_t)0xfffu;
+        int cause = 0;
+        PUSH_CONTEXT(&cause);
+        if (cause == 0) {
+          while (len < JIT_RUN_MAX_LEN &&
+                 (cur & ~(vaddr_t)0xfffu) == page &&
+                 (cur & 0xfffu) <= (4096u - 4u) &&
+                 jit_pc_is_negative(cur)) {
+            static Decode rtmp;
+            memset(&rtmp, 0, sizeof(rtmp));
+            rtmp.pc = cur;
+            rtmp.snpc = cur;
+            rtmp.idx_in_bb = (int)(len + 1);
+            save_globals(&rtmp);
+            fetch_decode(&rtmp, cur);
+            if (rtmp.type != INSTR_TYPE_N ||
+                !jit_run_instr_safe(rtmp.isa.instr.val)) break;
+            base[len] = rtmp;
+            len = len + 1u;
+            cur = rtmp.snpc;
+          }
+        }
+        pop_context();
+        unsigned final_len = len;
+        vaddr_t final_cur = cur;
+        if (cause == 0 && final_len > 1) {
+          memset(&base[final_len], 0, sizeof(base[final_len]));
+          base[final_len].pc = final_cur;
+          base[final_len].snpc = final_cur;
+          base[final_len].EHelper = g_exec_nemu_decode;
+          base[final_len].idx_in_bb = 0;
+          jit_run_used += final_len + 1u;
+          slot->run = base;
+        }
+      }
+    }
+    Decode *entry = slot->run;
+    save_globals(entry);
+    tcache_state = TCACHE_RUNNING;
+    return entry;
+  }
+  static Decode tmp;
+  memset(&tmp, 0, sizeof(tmp));
+  tmp.pc = pc;
+  tmp.snpc = pc;
+  tmp.idx_in_bb = 1;
+  save_globals(&tmp);
+  fetch_decode(&tmp, pc);
+  if (tmp.type == INSTR_TYPE_N) {
+    slot->pc = pc;
+    slot->ctx_space = space;
+    slot->gen = jit_icache_gen;
+    slot->decode_state = decode_state;
+    slot->is_multi_neg = false;
+    slot->run = &slot->pair[0];
+    slot->pair[0] = tmp;
+    memset(&slot->pair[1], 0, sizeof(slot->pair[1]));
+    slot->pair[1].pc = tmp.snpc;
+    slot->pair[1].snpc = tmp.snpc;
+    slot->pair[1].EHelper = g_exec_nemu_decode;
+    slot->pair[1].idx_in_bb = 0;
+    save_globals(&slot->pair[0]);
+    tcache_state = TCACHE_RUNNING;
+    return &slot->pair[0];
+  }
+  return tcache_park_pc(pc);
 }
 #endif
 

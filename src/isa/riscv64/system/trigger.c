@@ -12,6 +12,10 @@ word_t triggered_tval;
 
 void trigger_mark_state_dirty(TriggerModule* TM) {
   TM->mcontrol6_state_dirty = true;
+#ifdef CONFIG_RISCV_JIT
+  extern uint64_t mmu_ctx_version;
+  ++mmu_ctx_version;
+#endif
 }
 
 static inline void refresh_mcontrol6_state(TriggerModule* TM) {

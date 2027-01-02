@@ -42,19 +42,62 @@ bool store_log_hash_enabled(void) {
   return hash_enabled;
 }
 
+static inline void write_record(uint8_t *record, uint64_t addr, uint64_t data, uint8_t mask) {
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+  addr = __builtin_bswap64(addr);
+  data = __builtin_bswap64(data);
+#endif
+  __builtin_memcpy(record, &addr, sizeof(addr));
+  __builtin_memcpy(record + sizeof(addr), &data, sizeof(data));
+  record[16] = mask;
+}
+
+static inline void flush_records(void) {
+  XXH3_128bits_update(&boundary_hash.state, boundary_hash.pending, sizeof(boundary_hash.pending));
+}
+
 void store_log_hash_update(uint64_t addr, uint64_t data, uint8_t mask) {
   if (!hash_enabled) return;
   uint8_t *record = boundary_hash.pending +
                     (boundary_hash.count % STORE_HASH_BATCH_RECORDS) * STORE_HASH_RECORD_BYTES;
-  // addr || data || mask, with both 64-bit fields serialized little-endian.
-  for (unsigned i = 0; i < 8; ++i) {
-    record[i] = addr >> (8 * i);
-    record[8 + i] = data >> (8 * i);
+  write_record(record, addr, data, mask);
+  if (++boundary_hash.count % STORE_HASH_BATCH_RECORDS == 0) flush_records();
+}
+
+static inline __attribute__((always_inline))
+void append_unit(uint64_t addr, const uint8_t *src, unsigned count, unsigned width) {
+  while (count) {
+    unsigned used = boundary_hash.count % STORE_HASH_BATCH_RECORDS;
+    unsigned room = STORE_HASH_BATCH_RECORDS - used;
+    unsigned n = count < room ? count : room;
+    uint8_t *record = boundary_hash.pending + used * STORE_HASH_RECORD_BYTES;
+    for (unsigned i = 0; i < n; ++i) {
+      uint64_t data = 0;
+      __builtin_memcpy(&data, src, width);
+      unsigned offset = addr & 7;
+      write_record(record, addr - offset, data << (8 * offset),
+                   ((1u << width) - 1) << offset);
+      record += STORE_HASH_RECORD_BYTES;
+      addr += width;
+      src += width;
+    }
+    boundary_hash.count += n;
+    if (n == room) flush_records();
+    count -= n;
   }
-  record[16] = mask;
-  boundary_hash.count++;
-  if (boundary_hash.count % STORE_HASH_BATCH_RECORDS == 0)
-    XXH3_128bits_update(&boundary_hash.state, boundary_hash.pending, sizeof(boundary_hash.pending));
+}
+
+/* Caller must pass width in {1,2,4,8} and addr aligned to width (each element stays within an 8B record). */
+void store_log_hash_update_unit(uint64_t addr, const uint8_t *src, unsigned count, unsigned width) {
+  if (!hash_enabled) return;
+  assert(width == 1 || width == 2 || width == 4 || width == 8);
+  assert((addr & (width - 1)) == 0);
+  switch (width) {
+    case 1: append_unit(addr, src, count, 1); break;
+    case 2: append_unit(addr, src, count, 2); break;
+    case 4: append_unit(addr, src, count, 4); break;
+    case 8: append_unit(addr, src, count, 8); break;
+  }
 }
 
 #ifdef CONFIG_RISCV_JIT
