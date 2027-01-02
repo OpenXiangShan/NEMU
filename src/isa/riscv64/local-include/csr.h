@@ -39,7 +39,7 @@
 #define CUSTOM_CSR_MBMC       0xbC2
 #define CUSTOM_CSR_SBPCTL_WMASK     0x7f
 
-#define CUSTOM_CSR_SPFCTL_WMASK     0x3fffff
+#define CUSTOM_CSR_SPFCTL_WMASK     0x7ffffffffULL
 #define CUSTOM_CSR_SLVPREDCTL_WMASK 0x1ff
 #define CUSTOM_CSR_SMBLOCKCTL_WMASK 0x1ffffffffULL
 #define CUSTOM_CSR_SRNCTL_WMASK     0x15
@@ -1379,6 +1379,10 @@ CSR_STRUCT_START(spfctl)
   uint64_t l2_pf_pbop_enable        : 1; // [19] (Train L1, Prefetch L2) PBOP
   uint64_t l2_pf_vbop_enable        : 1; // [20] (Train L1, Prefetch L2) VBOP
   uint64_t l2_pf_tp_enable          : 1; // [21] (Train L1, Prefetch L2) TP
+  uint64_t l2_pf_delay_latency      : 10;// [31:22] L2 prefetch training delay latency
+  uint64_t l1d_pf_berti_enable      : 1; // [32] L1D Berti prefetcher enable
+  uint64_t l1d_pf_stream_enable     : 1; // [33] L1D Stream prefetcher enable
+  uint64_t l2_pf_cdp_enable         : 1; // [34] (Train L1, Prefetch L2) CDP
 CSR_STRUCT_END(spfctl)
 
 CSR_STRUCT_START(slvpredctl)
