@@ -1676,7 +1676,8 @@ inline void update_vstopi() {
 
   uint16_t iidC3C4 = C4IsZero ? C4HighVSEI ? iidOnlyC4 : iidOnlyC1 : iidOnlyC4;
   uint8_t iprioC3C4 = iprioC4Tmp;
-  uint16_t iidC3C5 = C2C5IsZero ? hvictl->dpr ? iidOnlyC5 : iidOnlyC1 : iidOnlyC5;
+  // A priority-256 SEI beats only a zero-priority injection ranked below SEI.
+  uint16_t iidC3C5 = (C2C5IsZero && hvictl->dpr) ? iidOnlyC1 : iidOnlyC5;
   uint8_t iprioC3C5 = iprioC3C5Tmp;
 
   if (candidate_no_valid) {
